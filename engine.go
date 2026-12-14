@@ -355,6 +355,7 @@ func (e *Engine) execute(j *Job) {
 	e.log.Info("── Inicio: %s (%s)", what, j.Reason)
 	rc := &RunCtx{ctx: ctx, store: e.store, log: e.log, prog: prog, task: task, settings: s, reason: j.Reason, force: j.Force, project: j.Project}
 	rc.copier = &Copier{ctx: ctx, paused: &e.paused, limit: e.limitSpeed, prog: prog, settings: s, log: e.log}
+	rc.engine = e
 
 	var rec *BackupRecord
 	err := runImpersonated(task.RunAs, e.log, func() error {

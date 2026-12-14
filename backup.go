@@ -30,6 +30,7 @@ type RunCtx struct {
 	bytes    int64
 
 	restoreTS string // carpeta del punto de restauración de esta corrida
+	engine    *Engine
 }
 
 func (rc *RunCtx) fail(format string, a ...any) {
@@ -113,6 +114,9 @@ func runClassic(rc *RunCtx) (*BackupRecord, error) {
 	filter, err := NewFilter(&task)
 	if err != nil {
 		return nil, err
+	}
+	if task.TwoWay {
+		return runSync(rc, rec, filter)
 	}
 
 	// Orígenes: los remotos se bajan primero a una carpeta temporal.

@@ -9,7 +9,7 @@ import (
 const AppName = "Resguardo"
 
 // AppVersion es var (y no const) para poder compilar versiones de prueba con -ldflags -X.
-var AppVersion = "1.3.2"
+var AppVersion = "1.3.3"
 
 // ---------- Tareas ----------
 
@@ -132,10 +132,13 @@ type Task struct {
 	// OnConnect: qué hacer cuando se conecta un disco de la tarea (origen o
 	// destino): "" nada, "copiar", "comparar" (vista previa) o "preguntar".
 	// OnConnectHours: no lo repite si la tarea corrió hace menos de estas horas.
-	OnConnect      string `json:"onConnect"`
-	OnConnectHours int    `json:"onConnectHours"`
-	UseArchiveAttr bool   `json:"useArchiveAttr"`
-	UseVSS         bool   `json:"useVSS"`
+	OnConnect string `json:"onConnect"`
+	// TwoWay: sincronizar en los dos sentidos (un origen y un destino locales,
+	// sin compresión). Lo del origen se sube solo; lo del destino se pregunta.
+	TwoWay         bool `json:"twoWay"`
+	OnConnectHours int  `json:"onConnectHours"`
+	UseArchiveAttr bool `json:"useArchiveAttr"`
+	UseVSS         bool `json:"useVSS"`
 
 	Sources      []Location `json:"sources"`
 	Destinations []Location `json:"destinations"`
@@ -456,4 +459,10 @@ type TaskState struct {
 	// Volumes: número de serie del disco visto en cada raíz (E:\ → serie), para
 	// no copiar si en esa letra aparece otro disco.
 	Volumes map[string]string `json:"volumes,omitempty"`
+	// Sincronización en los dos sentidos: cómo quedó cada archivo la última vez
+	// (ruta relativa → los dos lados), lo que espera una respuesta y la firma de
+	// lo último que se preguntó (para no abrir la ventana dos veces por lo mismo).
+	Sync        map[string]SyncStamp `json:"sync,omitempty"`
+	SyncPending []SyncItem           `json:"syncPending,omitempty"`
+	SyncAsked   string               `json:"syncAsked,omitempty"`
 }

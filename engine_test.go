@@ -919,3 +919,126 @@ func TestDriveConnectTriggers(t *testing.T) {
 		t.Fatal("tenía que respetar las horas mínimas")
 	}
 }
+
+func TestTwoWaySync(t *testing.T) {
+	store, log, e, root := testEnv(t)
+	base := time.Now().Add(-3 * time.Hour)
+	A := filepath.Join(root, "E")
+	D := filepath.Join(root, "Drive")
+	B := filepath.Join(D, "E")
+	writeFile(t, filepath.Join(A, "Tema", "tema.cpr"), []byte("lunes"), base)
+	writeFile(t, filepath.Join(A, "Tema", "voz.wav"), []byte("voz"), base)
+	writeFile(t, filepath.Join(B, "Tema", "tema.cpr"), []byte("lunes"), base) // ya estaba igual
+	writeFile(t, filepath.Join(B, "Tema", "bounce.wav"), []byte("bnc"), base) // sólo en el Drive
+
+	task := NewTask()
+	task.Name = "Sync"
+	simplifyTask(&task)
+	task.TwoWay = true
+	task.Sources = []Location{{Path: A}}
+	task.Destinations = []Location{{Path: D}}
+	store.PutTask(task)
+	pend := func() map[string]string {
+		m := map[string]string{}
+		for _, it := range store.State(task.ID).SyncPending {
+			m[it.Rel] = it.Kind
+		}
+		return m
+	}
+	apply := func(acts ...SyncAction) {
+		t.Helper()
+		if err := applySync(context.Background(), &Progress{Started: time.Now()}, store, task, store.GetSettings(), log, acts); err != nil {
+			dumpLog(t, log)
+			t.Fatal(err)
+		}
+	}
+
+	// 1) Primera vez: no copia nada solo, pregunta todo lo distinto.
+	run(t, e, task.ID, false, "")
+	if p := pend(); len(p) != 2 || p["Tema/voz.wav"] != "subir" || p["Tema/bounce.wav"] != "bajar" {
+		dumpLog(t, log)
+		t.Fatalf("primera: %v", p)
+	}
+	if _, err := os.Stat(filepath.Join(B, "Tema", "voz.wav")); err == nil {
+		t.Fatal("la primera vez no tenía que copiar solo")
+	}
+	if a := e.Status().Asks; len(a) != 1 || a[0].Kind != "sincronizar" || a[0].Count != 2 {
+		t.Fatalf("aviso: %+v", a)
+	}
+	apply(SyncAction{"Tema/voz.wav", "origen"}, SyncAction{"Tema/bounce.wav", "destino"})
+	if len(pend()) != 0 || string(treeOf(t, A)["Tema/bounce.wav"]) != "bnc" || string(treeOf(t, B)["Tema/voz.wav"]) != "voz" {
+		t.Fatalf("después de contestar: %v %v", pend(), keys(treeOf(t, A)))
+	}
+
+	// 2) Cambio en el origen: se sube solo. Cambio en el destino: se pregunta y no se pisa.
+	writeFile(t, filepath.Join(A, "Tema", "tema.cpr"), []byte("martes"), base.Add(time.Hour))
+	writeFile(t, filepath.Join(B, "Tema", "voz.wav"), []byte("voz notebook"), base.Add(time.Hour))
+	writeFile(t, filepath.Join(A, "Tema", "nuevo.wav"), []byte("nuevo"), base.Add(time.Hour))
+	run(t, e, task.ID, false, "")
+	gb := treeOf(t, B)
+	if string(gb["Tema/tema.cpr"]) != "martes" || string(gb["Tema/nuevo.wav"]) != "nuevo" {
+		t.Fatalf("no subió lo del origen: %v", keys(gb))
+	}
+	if string(gb["Tema/voz.wav"]) != "voz notebook" || string(treeOf(t, A)["Tema/voz.wav"]) != "voz" {
+		t.Fatal("pisó o bajó solo lo del destino")
+	}
+	if p := pend(); len(p) != 1 || p["Tema/voz.wav"] != "bajar" {
+		t.Fatalf("pendientes: %v", p)
+	}
+	// La versión vieja del .cpr del destino quedó en los puntos de restauración.
+	found := false
+	filepath.WalkDir(filepath.Join(D, restorePointsDir), func(p string, d fs.DirEntry, err error) error {
+		if err == nil && !d.IsDir() && strings.HasSuffix(p, "tema.cpr") {
+			b, _ := os.ReadFile(p)
+			found = found || string(b) == "lunes"
+		}
+		return nil
+	})
+	if !found {
+		t.Fatal("no guardó la versión anterior del destino")
+	}
+	apply(SyncAction{"Tema/voz.wav", "destino"})
+	if string(treeOf(t, A)["Tema/voz.wav"]) != "voz notebook" {
+		t.Fatal("no bajó lo del destino")
+	}
+
+	// 3) Conflicto: cambió de los dos lados → "ambos" deja las dos versiones.
+	writeFile(t, filepath.Join(A, "Tema", "tema.cpr"), []byte("estudio"), base.Add(2*time.Hour))
+	writeFile(t, filepath.Join(B, "Tema", "tema.cpr"), []byte("notebook"), base.Add(90*time.Minute))
+	run(t, e, task.ID, false, "")
+	if p := pend(); p["Tema/tema.cpr"] != "conflicto" {
+		t.Fatalf("conflicto: %v", p)
+	}
+	if string(treeOf(t, B)["Tema/tema.cpr"]) != "notebook" {
+		t.Fatal("pisó el conflicto sin preguntar")
+	}
+	apply(SyncAction{"Tema/tema.cpr", "ambos"})
+	ga, gb := treeOf(t, A), treeOf(t, B)
+	if string(ga["Tema/tema.cpr"]) != "estudio" || string(gb["Tema/tema.cpr"]) != "estudio" || len(ga) != len(gb) {
+		t.Fatalf("ambos: %v / %v", keys(ga), keys(gb))
+	}
+	alt := 0
+	for k, v := range ga {
+		if strings.Contains(k, "(destino ") && string(v) == "notebook" && string(gb[k]) == "notebook" {
+			alt++
+		}
+	}
+	if alt != 1 {
+		t.Fatalf("falta la copia con otro nombre: %v", keys(ga))
+	}
+
+	// 4) Borrado en el destino: no se borra del origen sin preguntar; "dejar" no vuelve a preguntar.
+	os.Remove(filepath.Join(B, "Tema", "nuevo.wav"))
+	run(t, e, task.ID, false, "")
+	if p := pend(); p["Tema/nuevo.wav"] != "borrado_destino" {
+		t.Fatalf("borrado: %v", p)
+	}
+	if _, err := os.Stat(filepath.Join(A, "Tema", "nuevo.wav")); err != nil {
+		t.Fatal("borró del origen sin preguntar")
+	}
+	apply(SyncAction{"Tema/nuevo.wav", "dejar"})
+	run(t, e, task.ID, false, "")
+	if len(pend()) != 0 {
+		t.Fatalf("volvió a preguntar: %v", pend())
+	}
+}

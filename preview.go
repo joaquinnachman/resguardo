@@ -38,6 +38,9 @@ type TaskPreview struct {
 const previewMaxItems = 300
 
 func previewSupported(t Task) (bool, string) {
+	if t.TwoWay {
+		return false, "La sincronización en los dos sentidos muestra sus cambios al terminar."
+	}
 	if t.Type != TypeFull || t.Separated || !(t.Compression == "" || t.Compression == "ninguna") {
 		return false, "La vista previa es para las tareas de copia sin comprimir."
 	}

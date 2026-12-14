@@ -265,6 +265,8 @@ label.check span small { display: block; color: var(--muted); font-size: 12.5px;
 .sheet { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; box-shadow: var(--shadow); width: min(980px, 100%); max-height: calc(100vh - 40px); display: grid; grid-template-rows: auto 1fr auto; overflow: hidden; }
 .sheet.sm { width: min(560px, 100%); }
 .sheet.md { width: min(720px, 100%); }
+.sheet.lg { width: min(980px, 100%); }
+.items .it select { max-width: 300px; }
 .sheet-head { padding: 16px 20px 12px; border-bottom: 1px solid var(--line-soft); display: flex; align-items: center; gap: 10px; }
 .sheet-body { overflow: auto; padding: 18px 20px; min-height: 0; }
 .sheet-foot { padding: 12px 20px; border-top: 1px solid var(--line-soft); display: flex; gap: 8px; justify-content: flex-end; align-items: center; }

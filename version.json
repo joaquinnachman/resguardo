@@ -1,23 +1,24 @@
 {
   "datos": {
     "app": "Resguardo",
-    "version": "1.3.2",
-    "date": "2026-11-25",
+    "version": "1.3.3",
+    "date": "2026-12-14",
     "notes": [
-      "Nuevo en Editar → Horario: \"Al conectar el disco\". Cuando enchufás un disco externo de la tarea puede preguntarte si copia, mostrarte qué cambió o copiar solo.",
-      "Antes de borrar cualquier cosa (una tarea, respaldos, registros o carpetas) pregunta una segunda vez \"¿Estás seguro?\".",
-      "En Filtros, la carpeta que elegís con \"Buscar…\" se agrega directo a la lista, sin tocar \"Agregar\"."
+      "Nuevo: \"Sincronizar en los dos sentidos\" (Editar → General). Lo que cambiás en el origen se copia solo; lo que cambie del otro lado (por ejemplo, desde la notebook en la carpeta del Drive) nunca se pisa ni se trae solo: se abre un aviso para que elijas qué hacer.",
+      "Si un archivo cambió de los dos lados, podés quedarte con los dos. Lo que se reemplace o se borre queda en \"_Resguardo versiones\".",
+      "Arreglo: la actualización automática a veces fallaba con \"el archivo bajado no se puede abrir\".",
+      "\"Acerca de\" más corto."
     ],
     "windows": {
-      "url": "https://raw.githubusercontent.com/joaquinnachman/resguardo/main/descargas/Resguardo-1.3.2-Windows.zip",
-      "size": 4823271,
-      "sha256": "df7d3afb9b499c6612be99a1ec4b2cf92d724d9e989d316c674cda4d78437943"
+      "url": "https://raw.githubusercontent.com/joaquinnachman/resguardo/main/descargas/Resguardo-1.3.3-Windows.zip",
+      "size": 4880772,
+      "sha256": "813ba2a0fcd3ab269db6ab2a8aaab66565c041375c9c45decdacb23811e860da"
     },
     "mac": {
-      "url": "https://raw.githubusercontent.com/joaquinnachman/resguardo/main/descargas/Resguardo-1.3.2-Mac.zip",
-      "size": 9016622,
-      "sha256": "f033bf1211e6ef561df80979f20b57053d0067056f98d69a8828c577e28b2121"
+      "url": "https://raw.githubusercontent.com/joaquinnachman/resguardo/main/descargas/Resguardo-1.3.3-Mac.zip",
+      "size": 9055098,
+      "sha256": "ff7bfb8409b98d65c6fa1c131f2241dcc4453aeca229e5a33f0d0d9cafd0a75a"
     }
   },
-  "firma": "BxMKtfzIOzPVrfQxjIvJycgYgrl2fM2vVEksxE4/P6mLsCYd8LTpvIq3RuARel+sOrwHj0xqNE7G83ArxZz+DA=="
+  "firma": "+LV7XZK49OA2Y012B2WU2sixJW/2yXhE0rcnOBamjEEIbDiWqiRpaNOCCAm245ZAc7zeZliulxzdj2P3e9qHBQ=="
 }

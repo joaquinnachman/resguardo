@@ -233,6 +233,8 @@ type TaskView struct {
 	Backups int           `json:"backups"`
 	Running bool          `json:"running"`
 	Queued  bool          `json:"queued"`
+	// SyncPending: cambios de la sincronización que esperan respuesta.
+	SyncPending int `json:"syncPending"`
 }
 
 func (s *Server) taskViews() []TaskView {
@@ -240,7 +242,7 @@ func (s *Server) taskViews() []TaskView {
 	out := []TaskView{}
 	for _, t := range s.store.GetTasks() {
 		ts := s.store.State(t.ID)
-		v := TaskView{Task: t, NextRun: ts.NextRun, LastRun: ts.LastRun}
+		v := TaskView{Task: t, NextRun: ts.NextRun, LastRun: ts.LastRun, SyncPending: len(ts.SyncPending)}
 		h := s.store.History(t.ID)
 		v.Backups = len(h)
 		if len(h) > 0 {
@@ -466,6 +468,61 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request) {
 		_ = readBody(r, &b)
 		_ = s.store.MoveTask(b.ID, b.Delta)
 		writeJSON(w, map[string]bool{"ok": true})
+	case "sync/pending":
+		var b struct {
+			ID string `json:"id"`
+		}
+		_ = readBody(r, &b)
+		t, ok := s.store.GetTask(b.ID)
+		if !ok {
+			writeErr(w, 404, "no existe la tarea")
+			return
+		}
+		rc := &RunCtx{task: t, settings: s.store.GetSettings(), store: s.store, log: s.log}
+		a, dst, _, _, err := syncRoots(rc)
+		if err != nil {
+			writeErr(w, 400, err.Error())
+			return
+		}
+		st := s.store.State(t.ID)
+		items := st.SyncPending
+		if items == nil {
+			items = []SyncItem{}
+		}
+		writeJSON(w, map[string]any{"origen": a, "destino": dst, "items": items, "primera": syncIsFirst(items)})
+	case "sync/apply":
+		var b struct {
+			ID      string       `json:"id"`
+			Actions []SyncAction `json:"actions"`
+		}
+		if err := readBody(r, &b); err != nil {
+			writeErr(w, 400, "pedido inválido")
+			return
+		}
+		t, ok := s.store.GetTask(b.ID)
+		if !ok {
+			writeErr(w, 404, "no existe la tarea")
+			return
+		}
+		var acts []SyncAction
+		for _, a := range b.Actions {
+			switch a.Action {
+			case "origen", "destino", "ambos", "dejar":
+				if a.Rel != "" && len(a.Rel) < 4096 {
+					acts = append(acts, a)
+				}
+			}
+		}
+		if len(acts) == 0 {
+			writeErr(w, 400, "no hay cambios para aplicar")
+			return
+		}
+		set := s.store.GetSettings()
+		s.engine.ClearAsks(t.ID, "sincronizar")
+		s.engine.EnqueueFunc("Sincronizar "+t.Name, func(ctx context.Context, prog *Progress) error {
+			return applySync(ctx, prog, s.store, t, set, s.log, acts)
+		})
+		writeJSON(w, map[string]any{"queued": len(acts)})
 	case "asks/done":
 		var b struct {
 			ID string `json:"id"`

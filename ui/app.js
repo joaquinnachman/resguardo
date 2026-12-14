@@ -512,6 +512,7 @@ const HISTORIA = [
   ["1.3", "Un solo tipo de copia que actualiza lo que cambió, puntos de restauración, vista previa antes de copiar y logo nuevo."],
   ["1.3.1", "Copiar un disco entero sin crear una carpeta con la letra, sin la papelera ni archivos de sistema de Windows, y el logo nuevo en la barra de tareas."],
   ["1.3.2", "Qué hacer al conectar un disco externo, doble aviso antes de borrar y filtros que agregan la carpeta apenas la elegís."],
+  ["1.3.3", "Sincronizar en los dos sentidos (por ejemplo, tu disco con la carpeta del Drive), sin pisar nunca lo que cambiaste del otro lado. Arreglo de la actualización automática."],
 ];
 
 function renderAbout() {
@@ -543,20 +544,18 @@ function renderAbout() {
         h("p", { class: "muted", style: { margin: "2px 0 0" } }, "Respaldos para músicos y productores"))),
     h("div", { class: "block about-upd" }, status, actions),
 
-    h("h2", null, "Para qué es"),
-    h("p", null, "Para que ningún proyecto se pierda. Resguardo copia tus carpetas en el horario que elijas y en cada respaldo actualiza sólo lo que cambió. Tiene puntos de restauración, vista previa, ZIP y 7z, cifrado, FTP y SFTP, espejo, eventos y avisos por correo."),
-    h("p", null, "Además entiende de música. Encuentra tus proyectos de Ableton Live, Cubase y Pro Tools y guarda una versión cada vez que guardás o cerrás el DAW. Se lleva los samples que están fuera de la carpeta del proyecto y te deja volver a cualquier versión sin pisar nada."),
+    h("p", null, "Copia tus carpetas y tus proyectos de Ableton Live, Cubase y Pro Tools (con los samples que están afuera) en el horario que elijas, y se actualiza solo."),
+    novedades(u.current),
+    h("p", null, "Lo hace ", h("b", null, "Joaquín Nachman"), ", ingeniero de sonido, productor y cantante de Buenos Aires, en Claraboya Estudio."),
+    h("div", { class: "row wrap" }, link("instagram", "Claraboya Estudio en Instagram"), link("repo", "Código en GitHub")),
+    h("p", { class: "muted small", style: { marginTop: "18px" } }, "Usa 7-Zip (Igor Pavlov, LGPL), ptformat (Damien Zammit, LGPL), la tipografía Archivo (Omnibus-Type, OFL) y NSIS."));
+}
 
-    h("h2", null, "Cómo lo hicimos"),
-    h("p", null, "Joaquín respaldaba los discos del estudio con un programa de backup genérico y quería algo pensado para sesiones: que copie cuando cerrás el DAW, que no se olvide de los samples, que deje las carpetas tal cual y que se actualice solo. Lo fuimos armando y probando en el estudio, versión por versión:"),
-    h("ul", { class: "about-hist" }, HISTORIA.map(([ver, txt]) => h("li", null, h("b", null, ver), h("span", null, txt)))),
-
-    h("h2", null, "Quién lo hace"),
-    h("p", null, h("b", null, "Joaquín Nachman"), ": ingeniero de sonido, productor y cantante de Buenos Aires. Tiene Claraboya Estudio (instagram.com/claraboya.estudio), donde produce y trabaja hace años."),
-    h("div", { class: "row wrap" }, link("instagram", "Claraboya Estudio en Instagram"), link("repo", "Ver el código en GitHub")),
-
-    h("h2", null, "Créditos"),
-    h("p", { class: "muted small" }, "7-Zip, de Igor Pavlov (licencia LGPL), para los archivos .7z. La lectura de sesiones de Pro Tools se basa en ptformat, de Damien Zammit (LGPL). Tipografía Archivo, de Omnibus-Type (SIL Open Font License). Instalador hecho con NSIS."));
+// Lo nuevo de la versión instalada (la última entrada de HISTORIA que coincide).
+function novedades(ver) {
+  const v = String(ver || "");
+  const hit = [...HISTORIA].reverse().find(([n]) => v === n || v.startsWith(n + ".") || n === v.replace(/\.0$/, ""));
+  return hit ? h("p", { class: "muted" }, h("b", null, "Novedades de la " + hit[0] + ": "), hit[1]) : null;
 }
 
 // ---------------------------------------------------------------------------
@@ -587,7 +586,7 @@ function renderRail() {
     if (g) list.append(h("div", { class: "group-name row" }, h("span", { class: "grow" }, g),
       h("button", { class: "btn small ghost", title: "Ejecutar todas las tareas del grupo", onclick: () => attempt(() => api("run", { group: g }), "En la cola: grupo " + g) }, icon("play"), "Grupo")));
     for (const t of groups[g]) {
-      const sub = t.type === "proyectos" ? "Proyectos" : TYPE_NAMES[t.type];
+      const sub = t.type === "proyectos" ? "Proyectos" : t.twoWay ? "Sincronización" : TYPE_NAMES[t.type];
       const when = !t.enabled ? "desactivada" : !ZERO(t.nextRun) ? "próximo " + fmtDate(t.nextRun) : t.type === "proyectos" && (t.projects.triggerOnSave || t.projects.triggerOnClose) ? "al guardar / cerrar" : "manual";
       list.append(h("button", {
         class: "task-item" + (t.enabled ? "" : " disabled"), role: "option", "aria-selected": t.id === S.sel ? "true" : "false",
@@ -638,7 +637,7 @@ async function renderContent() {
   if (!ZERO(t.nextRun) && t.enabled) facts.push(h("span", null, "Próximo: ", h("b", null, fmtDate(t.nextRun))));
   const head = h("div", { class: "task-head" },
     h("div", { style: { minWidth: 0 } },
-      h("div", { class: "row wrap" }, h("h1", null, t.name), h("span", { class: "tag amber" }, TYPE_NAMES[t.type]),
+      h("div", { class: "row wrap" }, h("h1", null, t.name), h("span", { class: "tag amber" }, t.twoWay ? "Sincronización" : TYPE_NAMES[t.type]),
         !t.enabled ? h("span", { class: "tag" }, "Desactivada") : null, t.group ? h("span", { class: "tag" }, t.group) : null),
       h("div", { class: "facts" }, facts)),
     h("div", { class: "task-actions" },
@@ -647,6 +646,10 @@ async function renderContent() {
       h("button", { class: "btn", onclick: () => taskMenu(t) }, "Más…")));
   const body = h("div", { id: "taskbody" });
   c.replaceChildren(h("div", { style: { maxWidth: "1200px" } }, head, body));
+  if (t.twoWay && t.syncPending) {
+    body.append(h("div", { class: "note-box" }, t.syncPending + (t.syncPending === 1 ? " cambio espera" : " cambios esperan") + " tu respuesta. ",
+      h("button", { class: "btn small primary", onclick: () => openSyncReview(t) }, "Revisar")));
+  }
   if (!(t.destinations || []).length && t.type !== "ficticio") {
     body.append(h("div", { class: "note-box" }, "Esta tarea todavía no tiene destino. ", h("button", { class: "btn small", onclick: () => openEditor(t, "archivos") }, "Elegir destino")));
   }
@@ -1071,6 +1074,67 @@ function connectDrives(t) {
   return out;
 }
 
+// ----- Sincronizar en los dos sentidos -----
+function canTwoWay(t) {
+  const s = t.sources || [], d = t.destinations || [];
+  const local = (l) => !l.kind || l.kind === "local";
+  return s.length === 1 && d.length === 1 && local(s[0]) && local(d[0]) && !s[0].forceFile && ["", "ninguna"].includes(t.compression || "") && !t.encrypt;
+}
+
+const SYNC_GROUPS = [
+  ["subir", "Están sólo en el origen", (o, d) => [["origen", "Copiarlos al destino"], ["omitir", "Ahora no"], ["dejar", "No copiarlos (no volver a preguntar)"]]],
+  ["bajar", "Nuevos o modificados en el destino", (o, d) => [["destino", "Traerlos al origen"], ["omitir", "Ahora no"], ["origen", "Volver a la versión del origen"]]],
+  ["conflicto", "Cambiaron de los dos lados", (o, d) => [["ambos", "Quedarme con los dos (el del destino con otro nombre)"], ["omitir", "Ahora no"], ["origen", "Dejar el del origen"], ["destino", "Dejar el del destino"]]],
+  ["borrado_destino", "Se borraron en el destino", (o, d) => [["origen", "Volver a copiarlos al destino"], ["omitir", "Ahora no"], ["dejar", "Dejarlos sólo en el origen"], ["destino", "Borrarlos también del origen"]]],
+  ["borrado_origen", "Se borraron en el origen", (o, d) => [["destino", "Traerlos de vuelta al origen"], ["omitir", "Ahora no"], ["dejar", "Dejarlos sólo en el destino"], ["origen", "Borrarlos también del destino"]]],
+];
+// Qué acciones borran algo (doble aviso).
+const SYNC_DELETES = { borrado_destino: "destino", borrado_origen: "origen" };
+
+async function openSyncReview(t) {
+  let r;
+  try { r = await api("sync/pending", { id: t.id }); } catch (e) { toast(e.message, true); return; }
+  if (!r.items.length) { toast("No hay cambios para revisar en " + t.name); return; }
+  const choice = {};
+  const groups = SYNC_GROUPS.map(([kind, title, opts]) => {
+    const items = r.items.filter((it) => it.kind === kind);
+    if (!items.length) return null;
+    const options = opts();
+    items.forEach((it) => (choice[it.rel] = options[0][0]));
+    const sel = (value, onchange) => h("select", { onchange: (e) => onchange(e.target.value) }, options.map(([v, l]) => h("option", { value: v, selected: v === value }, l)));
+    const rows = items.slice(0, 300).map((it) => {
+      const s = sel(choice[it.rel], (v) => (choice[it.rel] = v));
+      it._sel = s;
+      const size = it.b.h && it.a.h ? fmtBytes(it.a.s) + " / " + fmtBytes(it.b.s) : fmtBytes(it.a.h ? it.a.s : it.b.s);
+      return h("div", { class: "it" }, h("span", { class: "txt", title: it.rel }, it.rel), h("span", { class: "faint small" }, size), s);
+    });
+    const all = sel(options[0][0], (v) => { items.forEach((it) => { choice[it.rel] = v; if (it._sel) it._sel.value = v; }); });
+    return h("div", { class: "block" },
+      h("div", { class: "row wrap", style: { justifyContent: "space-between" } }, h("h3", null, title + " (" + items.length + ")"), h("label", { class: "row small" }, "Todos: ", all)),
+      h("div", { class: "items" }, rows),
+      items.length > 300 ? h("p", { class: "muted small" }, "… y " + (items.length - 300) + " más (les toca lo que elijas en “Todos”).") : null);
+  });
+  const body = h("div", null,
+    h("p", { class: "muted small" }, "Origen: ", h("code", null, r.origen), h("br"), "Destino: ", h("code", null, r.destino)),
+    r.primera ? h("div", { class: "note-box" }, "Es la primera sincronización: no se copió nada solo. Elegí qué hacer con lo que es distinto entre los dos lados.") : null,
+    groups,
+    h("p", { class: "muted small" }, "Nada se pierde: lo que se reemplace o se borre queda en “_Resguardo versiones”, en el destino."));
+  const apply = async () => {
+    const actions = r.items.filter((it) => choice[it.rel] && choice[it.rel] !== "omitir").map((it) => ({ rel: it.rel, action: choice[it.rel] }));
+    if (!actions.length) { $("#layer").replaceChildren(); return; }
+    const dels = r.items.filter((it) => SYNC_DELETES[it.kind] && choice[it.rel] === SYNC_DELETES[it.kind]).length;
+    if (dels) {
+      const ok = await confirmSheet("Borrar " + dels + (dels === 1 ? " archivo" : " archivos"), h("p", null, "Elegiste borrar " + dels + (dels === 1 ? " archivo" : " archivos") + " que ya no estaban del otro lado. Quedan guardados en “_Resguardo versiones”."), "Borrar", true,
+        () => "Se van a borrar " + dels + (dels === 1 ? " archivo" : " archivos") + ". ¿Seguís?");
+      if (!ok) return;
+    }
+    $("#layer").replaceChildren();
+    await attempt(() => api("sync/apply", { id: t.id, actions }), "En la cola: sincronizar " + actions.length + (actions.length === 1 ? " cambio" : " cambios"));
+  };
+  sheet({ title: "Revisar cambios: " + t.name, size: "lg", body,
+    foot: [h("button", { class: "btn", onclick: () => $("#layer").replaceChildren() }, "Ahora no"), h("button", { class: "btn primary", onclick: apply }, "Aplicar")] });
+}
+
 // Preguntas por discos conectados (vienen en el estado).
 let askOpen = null;
 async function handleAsks(asks) {
@@ -1082,6 +1146,7 @@ async function handleAsks(asks) {
     const t = (S.data.tasks || []).find((x) => x.id === a.taskId);
     if (!t) return;
     if (a.kind === "comparar") { await runWithPreview(t); return; }
+    if (a.kind === "sincronizar") { await openSyncReview(t); return; }
     const pick = await stacked((done) => sheet({ title: "Se conectó " + a.drive, size: "sm", onClose: () => done("no"),
       body: h("p", null, "Es un disco de la tarea ", h("b", null, t.name), ". ¿Copio ahora?"),
       foot: [h("button", { class: "btn", onclick: () => done("no") }, "Ahora no"),
@@ -1160,10 +1225,13 @@ function editorPane(t, tab, redraw) {
           (t.sources || []).length === 1 && isDriveRootPath(t.sources[0].path) ? h("p", { class: "muted small" }, "El origen es un disco entero: se copia lo que tiene adentro directo en el destino, sin crear una carpeta con la letra del disco, y sin la papelera ni las carpetas del sistema.") :
           (t.sources || []).length === 1 ? fCheck(t, "contentsOnly", "Copiar sólo lo que hay adentro, sin crear la carpeta del origen", "Sirve para seguir actualizando una copia que ya tenés en el destino.", redraw) : null,
           layoutPreview(t),
-          ["", "ninguna"].includes(t.compression || "") ? fCheck(t, "restorePoints", "Guardar puntos de restauración", "Antes de reemplazar o quitar un archivo del destino, guarda la versión anterior en “_Resguardo versiones”, en una carpeta con la fecha. Se conservan los últimos 5: al hacer el sexto se borra el más viejo.") : null,
+          canTwoWay(t) ? fCheck(t, "twoWay", "Sincronizar en los dos sentidos", "Lo nuevo o modificado en el origen se copia solo al destino. Lo que cambie en el destino (por ejemplo, si trabajás desde la notebook en la carpeta del Drive) nunca se trae solo: te pregunta. Si un archivo cambió de los dos lados o se borró de un lado, también te pregunta.", redraw) : null,
+          t.twoWay && canTwoWay(t) ? h("div", { class: "note-box" }, "La primera vez no copia nada solo: te muestra todo lo que es distinto entre los dos lados para que decidas. En este modo siempre se guardan puntos de restauración, y el Espejo no se usa (los borrados se preguntan).") : null,
+          t.twoWay && !canTwoWay(t) ? h("div", { class: "note-box" }, "Para sincronizar en los dos sentidos la tarea tiene que tener un solo origen y un solo destino, carpetas de esta computadora (la carpeta de Google Drive para escritorio sirve), sin comprimir ni cifrar.") : null,
+          ["", "ninguna"].includes(t.compression || "") && !t.twoWay ? fCheck(t, "restorePoints", "Guardar puntos de restauración", "Antes de reemplazar o quitar un archivo del destino, guarda la versión anterior en “_Resguardo versiones”, en una carpeta con la fecha. Se conservan los últimos 5: al hacer el sexto se borra el más viejo.") : null,
           !["", "ninguna", "individual"].includes(t.compression || "") ? h("div", { class: "note-box" }, "Con compresión en un solo archivo, el archivo lleva el nombre de la tarea (Compresión → Sin comprimir para tener las carpetas sueltas).") : null,
-          !t.mirror ? h("p", { class: "muted small" }, "Para que lo que borrás en el origen también se vaya del destino, activá Espejo en Avanzado.") : null,
-          fCheck(t, "includeSubdirs", "Incluir subcarpetas")) : null,
+          !t.mirror && !t.twoWay ? h("p", { class: "muted small" }, "Para que lo que borrás en el origen también se vaya del destino, activá Espejo en Avanzado.") : null,
+          t.twoWay ? null : fCheck(t, "includeSubdirs", "Incluir subcarpetas")) : null,
         t.type !== "ficticio" && isWin() ? fCheck(t, "useVSS", "Usar instantáneas de volumen (VSS) para copiar archivos abiertos", "Necesita ejecutar Resguardo como administrador.") : null,
       ];
     }

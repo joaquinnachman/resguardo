@@ -15,9 +15,30 @@ type ConnectAsk struct {
 	ID     string    `json:"id"`
 	TaskID string    `json:"taskId"`
 	Task   string    `json:"task"`
-	Kind   string    `json:"kind"` // comparar | preguntar
+	Kind   string    `json:"kind"` // comparar | preguntar | sincronizar
 	Drive  string    `json:"drive"`
+	Count  int       `json:"count,omitempty"` // sincronizar: cuántos cambios esperan respuesta
 	At     time.Time `json:"at"`
+}
+
+// AddAsk deja una pregunta para la ventana (reemplaza otra de la misma tarea y
+// el mismo tipo) y la abre si está cerrada.
+func (e *Engine) AddAsk(a ConnectAsk) {
+	a.ID = fmt.Sprintf("%d", time.Now().UnixNano())
+	a.At = time.Now()
+	e.mu.Lock()
+	kept := e.asks[:0]
+	for _, x := range e.asks {
+		if x.TaskID != a.TaskID || x.Kind != a.Kind {
+			kept = append(kept, x)
+		}
+	}
+	e.asks = append(kept, a)
+	e.mu.Unlock()
+	if e.OnAsk != nil {
+		go e.OnAsk()
+	}
+	e.notify()
 }
 
 // rootOfPath se puede cambiar en las pruebas.
@@ -163,21 +184,23 @@ func (e *Engine) driveArrived(root string) {
 			e.Enqueue(t.ID, false, "", "al conectar el disco")
 		case "comparar", "preguntar":
 			e.log.Info("Se conectó %s: se pregunta por la tarea %q", root, t.Name)
-			e.mu.Lock()
-			kept := e.asks[:0]
-			for _, a := range e.asks {
-				if a.TaskID != t.ID {
-					kept = append(kept, a)
-				}
-			}
-			e.asks = append(kept, ConnectAsk{ID: fmt.Sprintf("%d", time.Now().UnixNano()), TaskID: t.ID, Task: t.Name, Kind: t.OnConnect, Drive: root, At: time.Now()})
-			e.mu.Unlock()
-			if e.OnAsk != nil {
-				go e.OnAsk()
-			}
+			e.AddAsk(ConnectAsk{TaskID: t.ID, Task: t.Name, Kind: t.OnConnect, Drive: root})
 		}
 	}
 	e.notify()
+}
+
+// ClearAsks quita las preguntas de una tarea de un tipo (ya contestadas por otro lado).
+func (e *Engine) ClearAsks(taskID, kind string) {
+	e.mu.Lock()
+	kept := e.asks[:0]
+	for _, a := range e.asks {
+		if a.TaskID != taskID || a.Kind != kind {
+			kept = append(kept, a)
+		}
+	}
+	e.asks = kept
+	e.mu.Unlock()
 }
 
 // AskDone quita una pregunta pendiente (la contestó la interfaz).
