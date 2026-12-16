@@ -513,6 +513,7 @@ const HISTORIA = [
   ["1.3.1", "Copiar un disco entero sin crear una carpeta con la letra, sin la papelera ni archivos de sistema de Windows, y el logo nuevo en la barra de tareas."],
   ["1.3.2", "Qué hacer al conectar un disco externo, doble aviso antes de borrar y filtros que agregan la carpeta apenas la elegís."],
   ["1.3.3", "Sincronizar en los dos sentidos (por ejemplo, tu disco con la carpeta del Drive), sin pisar nunca lo que cambiaste del otro lado. Arreglo de la actualización automática."],
+  ["1.3.4", "El espejo ya no borra del destino lo que Resguardo ignora (papelera, Thumbs.db, cachés de DAW o carpetas excluidas)."],
 ];
 
 function renderAbout() {

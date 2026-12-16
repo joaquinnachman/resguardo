@@ -51,6 +51,10 @@ Arreglo de la actualización automática (`removeOldDownloads()` al arrancar, an
 
 Entorno: desde el cambio de contenedor del 14/12, `golang.org/x` se baja directo (no hace falta clonar); `go.local.mod` = copia de `go.mod`. `tray_windows.go` necesita `systray.SetOnTapped` (fyne systray ≥ 1.12; antes se compilaba con una copia de master). go-winres: `GOBIN=/home/claude/tools go install github.com/tc-hib/go-winres@latest`. La clave de firma va en `/home/claude/claves/resguardo-firma.key` (sacarla del documento del proyecto, nunca al repo).
 
+## Hecho en 1.3.4
+
+Arreglo del espejo (tarea F:\ → H:\ de Joaquín: la vista previa marcaba miles de Thumbs.db/.DS_Store y carpetas `$RECYCLE.BIN` copiadas por Cobian como "para quitar"): el espejo y la vista previa no tocan en el destino lo que los filtros de la tarea o las reglas fijas (`isNeverCopyFile`/`isNeverCopyDir`) excluyen (`mirrorFilteredOut`, con `rc.filter`, `rc.srcRoot`, `rc.topReal`). Prueba `TestMirrorKeepsFilteredOut`; probado bajo Wine con F: y H: simulados.
+
 ## Pendiente para la próxima versión (no publicar hasta que Joaquín lo pida)
 
-1. Arreglo del espejo (le pasó a Joaquín en la tarea F:\ → H:\ "ESPEJAR F Y H"): la vista previa marcaba 6779 archivos "para quitar" (Thumbs.db, .DS_Store, desktop.ini…) porque "Saltear cachés de DAW" los excluye del origen y el espejo borraba del destino todo lo que no estaba en el origen. Ahora el espejo y la vista previa no tocan lo que los filtros de la tarea excluyen (cachés, carpetas o máscaras excluidas, archivos de sistema): `mirrorFilteredOut` en backup.go, con `rc.filter`, `rc.srcRoot` y `rc.topReal` para ubicar en el origen lo que hay en el destino. Prueba `TestMirrorKeepsFilteredOut`. Hecho, sin publicar.
+Nada.
