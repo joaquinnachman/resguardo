@@ -1042,3 +1042,49 @@ func TestTwoWaySync(t *testing.T) {
 		t.Fatalf("volvió a preguntar: %v", pend())
 	}
 }
+
+func TestMirrorKeepsFilteredOut(t *testing.T) {
+	store, log, e, root := testEnv(t)
+	base := time.Now().Add(-time.Hour)
+	src := filepath.Join(root, "F")
+	dst := filepath.Join(root, "H")
+	writeFile(t, filepath.Join(src, "Motel", "tema.wav"), []byte("x"), base)
+	writeFile(t, filepath.Join(src, "Motel", "Thumbs.db"), []byte("t"), base)
+	writeFile(t, filepath.Join(src, "Steam", "juego.bin"), []byte("j"), base)
+	// En el destino ya estaba todo igual (espejado a mano), más algo borrado del origen.
+	writeFile(t, filepath.Join(dst, "Motel", "tema.wav"), []byte("x"), base)
+	writeFile(t, filepath.Join(dst, "Motel", "Thumbs.db"), []byte("t"), base)
+	writeFile(t, filepath.Join(dst, "Motel", ".DS_Store"), []byte("d"), base)
+	writeFile(t, filepath.Join(dst, "Motel", "viejo.wav"), []byte("v"), base)
+	writeFile(t, filepath.Join(dst, "Steam", "juego.bin"), []byte("j"), base)
+
+	task := NewTask()
+	task.Name = "F a H"
+	simplifyTask(&task)
+	task.ContentsOnly = true
+	task.Mirror = true
+	task.Projects.SmartExclusions = true
+	task.Exclude = []FilterItem{{Kind: "carpeta", Value: filepath.Join(src, "Steam")}}
+	task.Sources = []Location{{Path: src}}
+	task.Destinations = []Location{{Path: dst}}
+	store.PutTask(task)
+
+	pv, err := PreviewTask(context.Background(), store, task, store.GetSettings(), log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d := pv.Dests[0]; d.Removed != 1 || d.Items[0].Rel != "Motel/viejo.wav" {
+		t.Fatalf("vista previa: %+v", d)
+	}
+	run(t, e, task.ID, false, "")
+	got := treeOf(t, dst)
+	for _, k := range []string{"Motel/Thumbs.db", "Motel/.DS_Store", "Steam/juego.bin", "Motel/tema.wav"} {
+		if got[k] == nil {
+			dumpLog(t, log)
+			t.Fatalf("el espejo borró %s: %v", k, keys(got))
+		}
+	}
+	if got["Motel/viejo.wav"] != nil {
+		t.Fatal("no quitó lo borrado del origen")
+	}
+}

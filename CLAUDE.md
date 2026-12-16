@@ -53,4 +53,4 @@ Entorno: desde el cambio de contenedor del 14/12, `golang.org/x` se baja directo
 
 ## Pendiente para la próxima versión (no publicar hasta que Joaquín lo pida)
 
-Nada.
+1. Arreglo del espejo (le pasó a Joaquín en la tarea F:\ → H:\ "ESPEJAR F Y H"): la vista previa marcaba 6779 archivos "para quitar" (Thumbs.db, .DS_Store, desktop.ini…) porque "Saltear cachés de DAW" los excluye del origen y el espejo borraba del destino todo lo que no estaba en el origen. Ahora el espejo y la vista previa no tocan lo que los filtros de la tarea excluyen (cachés, carpetas o máscaras excluidas, archivos de sistema): `mirrorFilteredOut` en backup.go, con `rc.filter`, `rc.srcRoot` y `rc.topReal` para ubicar en el origen lo que hay en el destino. Prueba `TestMirrorKeepsFilteredOut`. Hecho, sin publicar.

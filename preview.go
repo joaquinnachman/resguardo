@@ -76,9 +76,15 @@ func PreviewTask(ctx context.Context, st *Store, task Task, settings Settings, l
 	}
 	files := map[string]Entry{}
 	tops := map[string]bool{}
+	topReal := map[string]string{}
+	srcRoot := ""
+	if isContentsOnly(task) && len(srcPaths) == 1 {
+		srcRoot = srcPaths[0]
+	}
 	for _, e := range entries {
 		if !strings.Contains(e.Rel, "/") {
 			tops[e.Rel] = e.Dir
+			topReal[e.Rel] = e.Real
 		}
 		if !e.Dir {
 			files[e.Rel] = e
@@ -142,6 +148,9 @@ func PreviewTask(ctx context.Context, st *Store, task Task, settings Settings, l
 						continue
 					}
 					r := rel + "/" + n
+					if mirrorFilteredOut(filter, srcRoot, topReal, r, de) {
+						continue // excluido por los filtros: el espejo no lo toca
+					}
 					if de.IsDir() {
 						walk(fsys.Join(dir, n), r)
 						continue

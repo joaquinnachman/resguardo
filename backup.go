@@ -30,7 +30,11 @@ type RunCtx struct {
 	bytes    int64
 
 	restoreTS string // carpeta del punto de restauración de esta corrida
-	engine    *Engine
+	// Para el espejo: qué excluyen los filtros y de dónde viene cada cosa del destino.
+	filter  *Filter
+	srcRoot string            // "sólo lo de adentro": la carpeta del origen
+	topReal map[string]string // si no: carpeta de primer nivel → ruta en el origen
+	engine  *Engine
 }
 
 func (rc *RunCtx) fail(format string, a ...any) {
@@ -174,6 +178,16 @@ func runClassic(rc *RunCtx) (*BackupRecord, error) {
 		rc.fail("%s", w)
 	}
 
+	rc.filter = filter
+	rc.topReal = map[string]string{}
+	if isContentsOnly(task) && len(srcPaths) == 1 {
+		rc.srcRoot = srcPaths[0]
+	}
+	for _, e := range entries {
+		if !strings.Contains(e.Rel, "/") {
+			rc.topReal[e.Rel] = e.Real
+		}
+	}
 	useAttr := task.UseArchiveAttr && isWindows()
 	var selected []Entry
 	allFiles := map[string]Entry{}
@@ -832,6 +846,9 @@ func (rc *RunCtx) mirrorClean(fsys FS, root string, all map[string]Entry, dirs, 
 					continue
 				}
 			}
+			if mirrorFilteredOut(rc.filter, rc.srcRoot, rc.topReal, r, e) {
+				continue // lo excluyen los filtros: no se copia, pero tampoco se borra del destino
+			}
 			removed++
 			if rc.task.RestorePoints && !rc.task.Separated && rc.restoreTS != "" {
 				rc.keepRestorePoint(fsys, root, rc.restoreTS, r, p)
@@ -1117,3 +1134,37 @@ func (rc *RunCtx) pruneRestorePoints(fsys FS, root string) {
 		names = names[1:]
 	}
 }
+
+// mirrorFilteredOut: lo que hay en el destino y los filtros de la tarea excluyen
+// (por ejemplo "Saltear cachés de DAW" con los Thumbs.db, o una carpeta
+// excluida) no lo toca el espejo: no se respalda, pero tampoco se borra.
+func mirrorFilteredOut(f *Filter, srcRoot string, topReal map[string]string, rel string, info fs.FileInfo) bool {
+	name := strings.TrimSuffix(info.Name(), ".rsg")
+	if (!info.IsDir() && isNeverCopyFile(name)) || (info.IsDir() && isNeverCopyDir(name)) {
+		return true
+	}
+	if f == nil {
+		return false
+	}
+	src := ""
+	if srcRoot != "" {
+		src = filepath.Join(srcRoot, filepath.FromSlash(rel))
+	} else {
+		top, rest, _ := strings.Cut(rel, "/")
+		if base, ok := topReal[top]; ok {
+			src = filepath.Join(base, filepath.FromSlash(rest))
+		}
+	}
+	if src == "" {
+		return false
+	}
+	return !f.Allowed(src, renamedInfo{info, name}, filepath.Base(filepath.Dir(src)))
+}
+
+// renamedInfo es un FileInfo con otro nombre (sin ".rsg").
+type renamedInfo struct {
+	fs.FileInfo
+	name string
+}
+
+func (r renamedInfo) Name() string { return r.name }
