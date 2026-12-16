@@ -35,7 +35,8 @@ type TaskPreview struct {
 	Dests     []PreviewDest `json:"dests"`
 }
 
-const previewMaxItems = 300
+// La lista va entera (pedido de Joaquín): el tope sólo evita respuestas absurdas.
+const previewMaxItems = 500000
 
 func previewSupported(t Task) (bool, string) {
 	if t.TwoWay {

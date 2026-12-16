@@ -346,3 +346,8 @@ label.check span small { display: block; color: var(--muted); font-size: 12.5px;
 
 /* logo claro con la apariencia clara */
 :root[data-theme="claro"] img[src="icono.png"] { content: url("icono-claro.png"); }
+
+/* listas completas (vista previa y sincronización): rutas enteras, sin cortar */
+.items.full .it .txt { white-space: normal; overflow-wrap: anywhere; overflow: visible; }
+.list-tools { display: flex; gap: 8px; align-items: center; margin: 6px 0; flex-wrap: wrap; }
+.list-tools input { flex: 1; min-width: 180px; }

@@ -964,6 +964,39 @@ function newTaskDialog() {
 }
 
 // Ejecutar a mano: antes de copiar muestra qué se va a copiar.
+// Lista larga completa (pedido de Joaquín: ver ENTERO lo que se va a hacer).
+// Se dibuja de a tandas para no trabar la ventana, con un buscador y un botón
+// para guardarla como texto.
+function longList(items, row, textOf, fileName) {
+  const box = h("div", { class: "items full" });
+  const count = h("span", { class: "muted small" });
+  let token = 0;
+  const draw = (q) => {
+    const my = ++token;
+    q = (q || "").toLowerCase();
+    const list = q ? items.filter((it) => textOf(it).toLowerCase().includes(q)) : items;
+    box.replaceChildren();
+    count.textContent = q ? list.length + " de " + items.length : items.length + (items.length === 1 ? " archivo" : " archivos");
+    let i = 0;
+    const step = () => {
+      if (my !== token) return;
+      const frag = document.createDocumentFragment();
+      for (const end = Math.min(i + 400, list.length); i < end; i++) frag.append(row(list[i]));
+      box.append(frag);
+      if (i < list.length) setTimeout(step, 0);
+    };
+    step();
+  };
+  const search = h("input", { type: "search", placeholder: "Buscar en la lista", "aria-label": "Buscar en la lista", oninput: (e) => draw(e.target.value) });
+  const save = h("button", { class: "btn small", onclick: () => {
+    const blob = new Blob([items.map(textOf).join("\r\n")], { type: "text/plain;charset=utf-8" });
+    const a = h("a", { href: URL.createObjectURL(blob), download: fileName || "lista.txt" });
+    document.body.append(a); a.click(); a.remove();
+  } }, "Guardar la lista (.txt)");
+  draw("");
+  return h("div", null, items.length > 20 ? h("div", { class: "list-tools" }, search, count, save) : null, box);
+}
+
 async function runWithPreview(t) {
   const go = () => attempt(() => api("run", { ids: [t.id] }), "En la cola: " + t.name);
   if (t.type !== "completo" && t.type !== "incremental" && t.type !== "diferencial") return go();
@@ -982,13 +1015,14 @@ async function runWithPreview(t) {
         h("p", { class: "muted small" },
           d.new + " " + (d.new === 1 ? "archivo nuevo" : "archivos nuevos") + " · " + d.changed + " " + (d.changed === 1 ? "modificado" : "modificados") +
           (t.mirror ? " · " + d.removed + " para quitar (espejo)" : "") + " · " + fmtBytes(d.bytes) + " para copiar"),
-        d.items.length ? h("div", { class: "items" }, d.items.map((it) => h("div", { class: "it" },
+        d.items.length ? longList(d.items, (it) => h("div", { class: "it" },
           h("span", { class: "tag " + kindTag[it.kind][0] }, kindTag[it.kind][1]),
-          h("span", { class: "txt", title: it.rel }, it.rel),
-          h("span", { class: "faint small" }, fmtBytes(it.size))))) : null,
-        d.more ? h("p", { class: "muted small" }, "… y " + d.more + " más.") : null))),
+          h("span", { class: "txt" }, it.rel),
+          h("span", { class: "faint small" }, fmtBytes(it.size))),
+          (it) => kindTag[it.kind][1] + "\t" + it.rel + "\t" + fmtBytes(it.size), "vista previa " + t.name + ".txt") : null,
+        d.more ? h("p", { class: "muted small" }, "Hay " + d.more + " archivos más que no entran en la lista.") : null))),
     t.restorePoints && total ? h("p", { class: "muted small" }, "Lo que se reemplace o se quite queda guardado en los puntos de restauración.") : null);
-  sheet({ title: "Vista previa: " + t.name, size: "md", body,
+  sheet({ title: "Vista previa: " + t.name, size: "lg", body,
     foot: [h("button", { class: "btn", onclick: () => $("#layer").replaceChildren() }, "Cancelar"),
       h("button", { class: "btn primary", onclick: () => { $("#layer").replaceChildren(); go(); } }, total ? "Copiar ahora" : "Ejecutar igual")] });
 }
@@ -1103,17 +1137,16 @@ async function openSyncReview(t) {
     const options = opts();
     items.forEach((it) => (choice[it.rel] = options[0][0]));
     const sel = (value, onchange) => h("select", { onchange: (e) => onchange(e.target.value) }, options.map(([v, l]) => h("option", { value: v, selected: v === value }, l)));
-    const rows = items.slice(0, 300).map((it) => {
+    const row = (it) => {
       const s = sel(choice[it.rel], (v) => (choice[it.rel] = v));
       it._sel = s;
       const size = it.b.h && it.a.h ? fmtBytes(it.a.s) + " / " + fmtBytes(it.b.s) : fmtBytes(it.a.h ? it.a.s : it.b.s);
-      return h("div", { class: "it" }, h("span", { class: "txt", title: it.rel }, it.rel), h("span", { class: "faint small" }, size), s);
-    });
+      return h("div", { class: "it" }, h("span", { class: "txt" }, it.rel), h("span", { class: "faint small" }, size), s);
+    };
     const all = sel(options[0][0], (v) => { items.forEach((it) => { choice[it.rel] = v; if (it._sel) it._sel.value = v; }); });
     return h("div", { class: "block" },
       h("div", { class: "row wrap", style: { justifyContent: "space-between" } }, h("h3", null, title + " (" + items.length + ")"), h("label", { class: "row small" }, "Todos: ", all)),
-      h("div", { class: "items" }, rows),
-      items.length > 300 ? h("p", { class: "muted small" }, "… y " + (items.length - 300) + " más (les toca lo que elijas en “Todos”).") : null);
+      longList(items, row, (it) => title + "\t" + it.rel, "sincronizar " + t.name + ".txt"));
   });
   const body = h("div", null,
     h("p", { class: "muted small" }, "Origen: ", h("code", null, r.origen), h("br"), "Destino: ", h("code", null, r.destino)),

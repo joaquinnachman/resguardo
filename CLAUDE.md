@@ -57,4 +57,4 @@ Arreglo del espejo (tarea F:\ → H:\ de Joaquín: la vista previa marcaba miles
 
 ## Pendiente para la próxima versión (no publicar hasta que Joaquín lo pida)
 
-Nada.
+1. Listas enteras (pedido de Joaquín: "por más engorroso que sea", quiere ver TODOS los archivos que se van a copiar, modificar o quitar): la vista previa ya no corta en 300 (`previewMaxItems` = 500000, sólo como tope de seguridad) y la revisión de la sincronización tampoco. `longList()` en ui/app.js dibuja de a tandas de 400 para no trabar la ventana, muestra las rutas enteras (sin "…"), tiene buscador y "Guardar la lista (.txt)". Probado con Playwright con 7000 archivos (se dibujan todos en ~6 s, el buscador filtra y el .txt tiene las 7000 líneas). Hecho, sin publicar.
