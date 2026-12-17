@@ -101,6 +101,7 @@ func (e *Engine) driveWatcher() {
 	defer tick.Stop()
 	for {
 		e.checkDrives()
+		e.checkWaiting()
 		select {
 		case <-tick.C:
 		case <-e.quit:
@@ -214,4 +215,57 @@ func (e *Engine) AskDone(id string) {
 		}
 	}
 	e.asks = kept
+}
+
+// missingDrives: discos (o la unidad de Google Drive para escritorio) de los
+// orígenes y destinos locales de la tarea que no están conectados ahora.
+func missingDrives(t Task) []string {
+	var out []string
+	for _, r := range taskDriveRoots(t) {
+		if !driveConnected(r) {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+// waitForDrives anota la tarea para hacerla apenas aparezcan sus discos.
+func (e *Engine) waitForDrives(t Task, miss []string) {
+	e.mu.Lock()
+	if e.waiting == nil {
+		e.waiting = map[string][]string{}
+	}
+	_, already := e.waiting[t.ID]
+	e.waiting[t.ID] = miss
+	e.mu.Unlock()
+	if !already {
+		e.log.Warn("La tarea %q espera a que aparezca %s (un disco desconectado o Google Drive que todavía no arrancó): se hace sola apenas esté", t.Name, strings.Join(miss, ", "))
+	}
+	e.notify()
+}
+
+// checkWaiting lanza las tareas que esperaban un disco que ya apareció.
+func (e *Engine) checkWaiting() {
+	e.mu.Lock()
+	var ready []string
+	for id, miss := range e.waiting {
+		ok := true
+		for _, r := range miss {
+			if !driveConnected(r) {
+				ok = false
+				break
+			}
+		}
+		if ok {
+			ready = append(ready, id)
+			delete(e.waiting, id)
+		}
+	}
+	e.mu.Unlock()
+	for _, id := range ready {
+		if t, ok := e.store.GetTask(id); ok && t.Enabled {
+			e.log.Info("Ya está %s: se hace la tarea %q", strings.Join(taskDriveRoots(t), ", "), t.Name)
+			e.Enqueue(t.ID, false, "", "apareció el disco")
+		}
+	}
 }

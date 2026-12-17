@@ -1088,3 +1088,41 @@ func TestMirrorKeepsFilteredOut(t *testing.T) {
 		t.Fatal("no quitó lo borrado del origen")
 	}
 }
+
+func TestWaitsForMissingDrive(t *testing.T) {
+	store, log, e, root := testEnv(t)
+	disk := filepath.Join(root, "G")
+	old := rootOfPath
+	rootOfPath = func(p string) string {
+		if strings.HasPrefix(p, disk) {
+			return disk
+		}
+		return ""
+	}
+	defer func() { rootOfPath = old }()
+	writeFile(t, filepath.Join(root, "src", "a.txt"), []byte("a"), time.Now())
+	task := NewTask()
+	task.Name = "A Drive"
+	simplifyTask(&task)
+	task.Sources = []Location{{Path: filepath.Join(root, "src")}}
+	task.Destinations = []Location{{Path: filepath.Join(disk, "Mi unidad", "BK")}}
+	store.PutTask(task)
+
+	run(t, e, task.ID, false, "") // G: todavía no está
+	if len(store.History(task.ID)) != 0 || log.ErrorCount() != 0 {
+		dumpLog(t, log)
+		t.Fatal("no tenía que fallar ni respaldar")
+	}
+	if _, err := os.Stat(disk); err == nil {
+		t.Fatal("creó la carpeta del disco que faltaba")
+	}
+	e.checkWaiting()
+	if len(e.Status().Queue) != 0 {
+		t.Fatal("se puso en la cola sin el disco")
+	}
+	os.MkdirAll(disk, 0o755) // apareció
+	e.checkWaiting()
+	if q := e.Status().Queue; len(q) != 1 || q[0].Reason != "apareció el disco" {
+		t.Fatalf("cola: %+v", q)
+	}
+}

@@ -62,6 +62,8 @@ type Engine struct {
 
 	asks   []ConnectAsk
 	drives map[string]bool // raíz de disco → estaba conectado
+	// waiting: tareas que no se pudieron hacer porque faltaba un disco → los discos que faltaban
+	waiting map[string][]string
 	quit   chan struct{}
 }
 
@@ -335,6 +337,14 @@ func (e *Engine) execute(j *Job) {
 		return
 	}
 	s := e.store.GetSettings()
+	if task.Type != TypeDummy {
+		// Un disco (o la unidad de Google Drive) que todavía no apareció: no es un
+		// error; la tarea se hace sola cuando aparezca.
+		if miss := missingDrives(task); len(miss) > 0 {
+			e.waitForDrives(task, miss)
+			return
+		}
+	}
 	if s.NoRunOnBattery && j.Reason != "manual" && onBattery() {
 		e.log.Warn("La tarea %q no se ejecuta: la computadora está a batería", task.Name)
 		return
