@@ -515,7 +515,6 @@ const HISTORIA = [
   ["1.3.3", "Sincronizar en los dos sentidos (por ejemplo, tu disco con la carpeta del Drive), sin pisar nunca lo que cambiaste del otro lado. Arreglo de la actualización automática."],
   ["1.3.4", "El espejo ya no borra del destino lo que Resguardo ignora (papelera, Thumbs.db, cachés de DAW o carpetas excluidas)."],
   ["1.3.5", "La sincronización ya no te pregunta por versiones viejas del Drive ni por auto-guardados del DAW, y muestra qué lado es más nuevo. Listas completas en la vista previa. Si el disco o Google Drive todavía no está, la tarea espera y se hace sola."],
-  ["1.3.5", "La vista previa y la sincronización muestran la lista entera de archivos, con buscador y opción de guardarla. Si falta un disco o Google Drive todavía no arrancó, la tarea espera y se hace sola cuando aparece."],
 ];
 
 function renderAbout() {

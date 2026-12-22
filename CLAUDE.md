@@ -55,17 +55,13 @@ Entorno: desde el cambio de contenedor del 14/12, `golang.org/x` se baja directo
 
 Arreglo del espejo (tarea F:\ → H:\ de Joaquín: la vista previa marcaba miles de Thumbs.db/.DS_Store y carpetas `$RECYCLE.BIN` copiadas por Cobian como "para quitar"): el espejo y la vista previa no tocan en el destino lo que los filtros de la tarea o las reglas fijas (`isNeverCopyFile`/`isNeverCopyDir`) excluyen (`mirrorFilteredOut`, con `rc.filter`, `rc.srcRoot`, `rc.topReal`). Prueba `TestMirrorKeepsFilteredOut`; probado bajo Wine con F: y H: simulados.
 
-## 1.3.5: aprobada por Joaquín (21/12/2026), falta firmarla y publicarla
-
-La versión ya está subida en `model.go`, `winres/`, `LEEME.txt` y `HISTORIA`; pruebas y compilación ok. Falta sólo lo que necesita la clave de firma (documento `claude/resguardo.md` del proyecto "Nerd", que sólo se lee desde un chat de ese proyecto): `./build.sh`, `go run ./tools/publicar ...` y push de `descargas/` + `version.json`. Mientras `version.json` diga 1.3.4, la app no la ofrece. Novedades para `-notas`:
-
-- La vista previa y la sincronización muestran la lista entera de archivos, con buscador y opción de guardarla en un .txt.
-- Si falta un disco o Google Drive todavía no arrancó, la tarea espera y se hace sola cuando aparece.
-
-Qué trae:
-
+## Hecho en 1.3.5
 
 1. Listas enteras (pedido de Joaquín: "por más engorroso que sea", quiere ver TODOS los archivos que se van a copiar, modificar o quitar): la vista previa ya no corta en 300 (`previewMaxItems` = 500000, sólo como tope de seguridad) y la revisión de la sincronización tampoco. `longList()` en ui/app.js dibuja de a tandas de 400 para no trabar la ventana, muestra las rutas enteras (sin "…"), tiene buscador y "Guardar la lista (.txt)". Probado con Playwright con 7000 archivos (se dibujan todos en ~6 s, el buscador filtra y el .txt tiene las 7000 líneas). Hecho, sin publicar.
 2. Disco que todavía no está (le pasó a Joaquín en la notebook: la tarea "BK PROYECTOS MOTEL" corrió "al iniciar" antes de que Google Drive para escritorio montara G: y falló con "mkdir G:\Mi unidad: El sistema no puede encontrar la ruta"). Ahora, antes de correr, `missingDrives` revisa los discos de los orígenes y destinos locales; si falta alguno no es un error: `waitForDrives` anota la tarea (aviso en el registro) y `checkWaiting` (cada 5 s, en `driveWatcher`) la pone en la cola apenas aparece ("apareció el disco"). Nunca se crea la carpeta de un disco que falta. Prueba `TestWaitsForMissingDrive`. Hecho, sin publicar.
 3. Sincronización más intuitiva (Joaquín: "cada vez que cambio un .cpr me pregunta si quiero traer el .cpr viejo desde el Drive"). En `runSync`: (a) si los dos lados tienen el mismo tamaño y el mismo contenido (`sameContent`, sólo archivos ≤ 64 MB para no bajar de la nube), ya está sincronizado; (b) si el destino cambió pero quedó con una versión más vieja que la del origen y no posterior a la última sincronización (`staleDest`), se vuelve a subir la del origen sin preguntar; (c) auto-guardados y copias de los DAW (`dawAutoFile`: .bak, .csh, .peak, .asd, "Auto Saves", Backup de Ableton, Session File Backups) borrados del origen se quitan del destino sin preguntar (quedan en los puntos de restauración). En la revisión, cada archivo muestra fecha y tamaño de los dos lados con la marca "más nuevo", y si el origen es más nuevo la opción sugerida es dejar el del origen. Prueba `TestTwoWaySyncSmarter`. Hecho, sin publicar.
+Probado bajo Wine: con Q: ausente la tarea quedó esperando y corrió sola al aparecer. (Quedó publicada con dos entradas "1.3.5" en `HISTORIA` —una de otra sesión que la había preparado—; "Acerca de" muestra la más corta. Ya corregido en el repo para la próxima.)
 
+## Pendiente para la próxima versión (no publicar hasta que Joaquín lo pida)
+
+Nada (sólo la entrada duplicada de `HISTORIA`, ya corregida).
