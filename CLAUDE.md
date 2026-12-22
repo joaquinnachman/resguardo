@@ -57,9 +57,9 @@ Arreglo del espejo (tarea F:\ → H:\ de Joaquín: la vista previa marcaba miles
 3. Sincronización más intuitiva (Joaquín: "cada vez que cambio un .cpr me pregunta si quiero traer el .cpr viejo desde el Drive"). En `runSync`: (a) si los dos lados tienen el mismo tamaño y el mismo contenido (`sameContent`, sólo archivos ≤ 64 MB para no bajar de la nube), ya está sincronizado; (b) si el destino cambió pero quedó con una versión más vieja que la del origen y no posterior a la última sincronización (`staleDest`), se vuelve a subir la del origen sin preguntar; (c) auto-guardados y copias de los DAW (`dawAutoFile`: .bak, .csh, .peak, .asd, "Auto Saves", Backup de Ableton, Session File Backups) borrados del origen se quitan del destino sin preguntar (quedan en los puntos de restauración). En la revisión, cada archivo muestra fecha y tamaño de los dos lados con la marca "más nuevo", y si el origen es más nuevo la opción sugerida es dejar el del origen. Prueba `TestTwoWaySyncSmarter`. Hecho, sin publicar.
 Probado bajo Wine: con Q: ausente la tarea quedó esperando y corrió sola al aparecer. (Quedó publicada con dos entradas "1.3.5" en `HISTORIA` —una de otra sesión que la había preparado—; "Acerca de" muestra la más corta. Ya corregido en el repo para la próxima.)
 
-## Pendiente para la próxima versión (no publicar hasta que Joaquín lo pida)
+## Hecho en 1.3.6
 
-Revisión completa del 22/12/2026 (hecha, sin publicar; pruebas en `safety_test.go`, las cinco primeras fallan con la 1.3.5):
+Revisión completa del 22/12/2026 (pruebas en `safety_test.go`, las cinco primeras fallan con la 1.3.5):
 
 1. `pruneRestorePoints` borraba cualquier carpeta de `_Resguardo versiones`, también las de Proyectos de DAW: ahora sólo las que son una fecha (`parseSnap`).
 2. El espejo podía sacar `_Resguardo versiones` / `_Espejo seguro` del destino si el origen tenía las suyas: `isReservedTop` (ni se copian ni se tocan en la raíz).
@@ -70,4 +70,8 @@ Revisión completa del 22/12/2026 (hecha, sin publicar; pruebas en `safety_test.
 7. Go 1.24.7 → 1.26.12 y librerías al día: govulncheck pasó de 50 fallas a 0.
 8. Interfaz: Pausar y Cancelar sólo cuando hay algo corriendo; la lista de tareas al pie de la columna; el estado de abajo dice si hay cambios para revisar o un disco que falta; Sumar / Espejo / En los dos sentidos como una sola elección en General (`copyModes`; se sacó Espejo de Avanzado); origen en el encabezado; Más… → abrir destino / versiones guardadas (`task/open`); listas largas de a tandas al bajar (probado con 60.000); Privacidad y términos en Acerca de.
 
-Sin hacer: las contraseñas (FTP, correo, cifrado) se guardan sin cifrar en la carpeta de datos (en Windows se podría usar DPAPI). Actualización automática 1.3.5 → siguiente: probarla bajo Wine antes de publicar, porque cambia la versión de Go.
+Actualización automática 1.3.5 → 1.3.6 probada bajo Wine antes de publicar, con un `version.json` firmado que apunta a un servidor local (`RESGUARDO_ACTUALIZACIONES=http://127.0.0.1:8099/version.json`): instaló sola y conservó las tareas. Conviene repetirlo en cada versión.
+
+## Pendiente para la próxima versión (no publicar hasta que Joaquín lo pida)
+
+Ideas sin pedir: cifrar las contraseñas guardadas (FTP, correo, cifrado; en Windows, DPAPI).

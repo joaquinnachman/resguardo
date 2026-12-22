@@ -1,24 +1,26 @@
 {
   "datos": {
     "app": "Resguardo",
-    "version": "1.3.5",
+    "version": "1.3.6",
     "date": "2026-12-22",
     "notes": [
-      "Sincronizar en los dos sentidos: ya no te pregunta si traer una versión vieja del Drive cuando guardaste el proyecto en el estudio, ni por los auto-guardados que Cubase, Ableton o Pro Tools crean y borran solos.",
-      "Al revisar cambios, cada archivo muestra la fecha y el tamaño de los dos lados y cuál es el más nuevo.",
-      "La vista previa muestra la lista entera de archivos, con buscador y para guardarla como .txt.",
-      "Si un disco o Google Drive todavía no está (por ejemplo, al prender la compu), la tarea espera y se hace sola apenas aparece."
+      "Copias más seguras: si no se puede guardar la versión anterior de un archivo, no se pisa ni se borra. Si un disco o el Drive aparece vacío de golpe, la sincronización se frena y no toca nada.",
+      "Si una tarea tiene varios destinos y falta uno, copia a los que están y completa el otro cuando aparece.",
+      "El espejo ya no toca las versiones guardadas de otras tareas, ni las carpetas que no se pudieron leer, ni confunde un cambio de mayúsculas con un archivo borrado.",
+      "Más fácil de elegir cómo copia cada tarea: Sumar, Espejo o En los dos sentidos.",
+      "Abajo te avisa si hay cambios para revisar o si falta un disco. En \"Más…\" podés abrir el destino y las versiones guardadas.",
+      "Componentes de seguridad al día. En Mac pide macOS 12 o más nuevo."
     ],
     "windows": {
-      "url": "https://raw.githubusercontent.com/joaquinnachman/resguardo/main/descargas/Resguardo-1.3.5-Windows.zip",
-      "size": 4889625,
-      "sha256": "778b2226a86013874e0f851beb3990f6882964ebce5c6fad61348c4e946514e7"
+      "url": "https://raw.githubusercontent.com/joaquinnachman/resguardo/main/descargas/Resguardo-1.3.6-Windows.zip",
+      "size": 5077605,
+      "sha256": "c5ee636f44736254225545a696b9da2bedd925409eac351b51f0a6b98cc3cd2d"
     },
     "mac": {
-      "url": "https://raw.githubusercontent.com/joaquinnachman/resguardo/main/descargas/Resguardo-1.3.5-Mac.zip",
-      "size": 9070780,
-      "sha256": "29b3f5c0d2f5ebe3952b3335798e0332c51b5d9c1b7557568cf7a2a0033d371d"
+      "url": "https://raw.githubusercontent.com/joaquinnachman/resguardo/main/descargas/Resguardo-1.3.6-Mac.zip",
+      "size": 9344586,
+      "sha256": "6ef735ded6d6feb22548035aa2683cd4d7e3ff4326bb023f92cf381a2a90d8b6"
     }
   },
-  "firma": "ATGHmFUmL/t6bAPrVdwweceyX5lJXSADZpxjWo+2S5C9caBCXMyvId5ebKtk8zwrZOGxYY0zQwDijkbPVnraBA=="
+  "firma": "gVtXsUncKjBzyvHCgV/2dQ4tB4HUymWup97RXWDjbbCt+liwwIAMHvnvG3EkmTCrpbZBF2DsC+uOi7Xo2o+5BA=="
 }

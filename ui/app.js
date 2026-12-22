@@ -528,6 +528,7 @@ const HISTORIA = [
   ["1.3.3", "Sincronizar en los dos sentidos (por ejemplo, tu disco con la carpeta del Drive), sin pisar nunca lo que cambiaste del otro lado. Arreglo de la actualización automática."],
   ["1.3.4", "El espejo ya no borra del destino lo que Resguardo ignora (papelera, Thumbs.db, cachés de DAW o carpetas excluidas)."],
   ["1.3.5", "La sincronización ya no te pregunta por versiones viejas del Drive ni por auto-guardados del DAW, y muestra qué lado es más nuevo. Listas completas en la vista previa. Si el disco o Google Drive todavía no está, la tarea espera y se hace sola."],
+  ["1.3.6", "Copias más seguras: con un disco desconectado copia igual a los otros, y nunca pisa ni borra algo si no pudo guardar antes la versión anterior. Diseño más claro y componentes de seguridad al día."],
 ];
 
 function renderAbout() {
