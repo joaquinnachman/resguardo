@@ -31,10 +31,11 @@ type RunCtx struct {
 
 	restoreTS string // carpeta del punto de restauración de esta corrida
 	// Para el espejo: qué excluyen los filtros y de dónde viene cada cosa del destino.
-	filter  *Filter
-	srcRoot string            // "sólo lo de adentro": la carpeta del origen
-	topReal map[string]string // si no: carpeta de primer nivel → ruta en el origen
-	engine  *Engine
+	filter     *Filter
+	unreadable []string          // lo que no se pudo leer del origen: el espejo no lo toca
+	srcRoot    string            // "sólo lo de adentro": la carpeta del origen
+	topReal    map[string]string // si no: carpeta de primer nivel → ruta en el origen
+	engine     *Engine
 }
 
 func (rc *RunCtx) fail(format string, a ...any) {
@@ -104,7 +105,9 @@ func runClassic(rc *RunCtx) (*BackupRecord, error) {
 	start := time.Now()
 	rec := &BackupRecord{ID: newID(), TaskID: task.ID, Type: typ, Started: start, Reason: rc.reason,
 		Compression: task.Compression, Format: task.Format, Encrypted: task.Encrypt && task.Password != ""}
-	if why != "" {
+	if task.TwoWay {
+		// (runSync cuenta lo suyo)
+	} else if why != "" {
 		rc.log.Info("Respaldo %s (%s)", strings.ToLower(typeLabel(typ)), why)
 	} else {
 		rc.log.Info("Respaldo %s", strings.ToLower(typeLabel(typ)))
@@ -168,7 +171,7 @@ func runClassic(rc *RunCtx) (*BackupRecord, error) {
 	rc.prog.Set("Buscando archivos")
 	entries, warns, err := ScanSources(rc.ctx, srcPaths, ScanOptions{
 		Subdirs: task.IncludeSubdirs, IgnoreEmptyDirs: task.IgnoreEmptyDirs && !(typ == TypeFull && rc.settings.NeverIgnoreEmptyFull),
-		AbsolutePaths: task.AbsolutePaths, ContentsOnly: isContentsOnly(task), FollowReparse: !rc.settings.IgnoreReparsePoints, Filter: filter, ReadRoot: readRoot,
+		AbsolutePaths: task.AbsolutePaths, ContentsOnly: isContentsOnly(task), FollowReparse: !rc.settings.IgnoreReparsePoints, Filter: filter, ReadRoot: readRoot, Unreadable: &rc.unreadable,
 		OnProgress: func(n int, b int64) { rc.prog.Set(fmt.Sprintf("Buscando archivos (%d)", n)) },
 	}, rc.log)
 	if err != nil {
@@ -260,6 +263,13 @@ func runClassic(rc *RunCtx) (*BackupRecord, error) {
 	for di, dest := range task.Destinations {
 		if rc.ctx.Err() != nil {
 			break
+		}
+		if miss := missingRoot(dest); miss != "" {
+			rc.fail("El destino %s no está conectado: se copia ahí apenas aparezca", miss)
+			for _, e := range selected {
+				failed[e.Rel] = true
+			}
+			continue
 		}
 		out, err := rc.toDestination(di, dest, typ, tsName, selected, allFiles, dirs, tops, failed)
 		if err != nil {
@@ -558,10 +568,19 @@ func (rc *RunCtx) toDestination(di int, dest Location, typ, tsName string, selec
 						continue
 					}
 				}
+				undo := func() {}
 				if task.RestorePoints && !task.Separated {
-					rc.keepRestorePoint(fsys, root, rc.restoreTS, e.Rel, target)
+					var kerr error
+					if undo, kerr = rc.keepRestorePoint(fsys, root, rc.restoreTS, e.Rel, target); kerr != nil {
+						markFail(e, kerr)
+						rc.prog.FileDone()
+						continue
+					}
 				}
 				err := rc.copier.CopyFile(fsys, e.Abs, target, info, false)
+				if err != nil {
+					undo()
+				}
 				if errors.Is(err, errChangedDuringCopy) {
 					rc.log.Warn("%s cambió durante la copia; se copió igual (se volverá a copiar la próxima vez)", e.Real)
 					failed[e.Rel] = true
@@ -774,11 +793,15 @@ func (rc *RunCtx) copyEncrypted(fsys FS, src, target string, info fs.FileInfo) e
 // (un disco desconectado, por ejemplo), no se toca nunca.
 func (rc *RunCtx) mirrorClean(fsys FS, root string, all map[string]Entry, dirs, tops map[string]bool, di int) {
 	rc.prog.Set("Espejo: limpiando archivos borrados en el origen")
+	if len(rc.unreadable) > 0 {
+		rc.log.Warn("Espejo: hay carpetas del origen que no se pudieron leer; su copia no se toca")
+	}
+	all, tops = foldKeys(all), foldKeys(tops)
 	keepDirs := map[string]bool{}
 	for d := range dirs {
-		keepDirs[d] = true // también las carpetas vacías que siguen en el origen
+		keepDirs[relKey(d)] = true // también las carpetas vacías que siguen en el origen
 	}
-	for rel := range all {
+	for rel := range all { // (ya normalizado con foldKeys)
 		parts := strings.Split(rel, "/")
 		for i := 1; i < len(parts); i++ {
 			keepDirs[strings.Join(parts[:i], "/")] = true
@@ -815,8 +838,12 @@ func (rc *RunCtx) mirrorClean(fsys FS, root string, all map[string]Entry, dirs, 
 				r = rel + "/" + e.Name()
 			}
 			p := fsys.Join(dir, e.Name())
+			k := relKey(r)
+			if underAny(r, rc.unreadable) || (rel == "" && isReservedTop(e.Name())) {
+				continue
+			}
 			if rel == "" {
-				if isDir, ok := tops[r]; ok {
+				if isDir, ok := tops[k]; ok {
 					if isDir && e.IsDir() {
 						walk(p, r)
 					}
@@ -824,25 +851,25 @@ func (rc *RunCtx) mirrorClean(fsys FS, root string, all map[string]Entry, dirs, 
 				}
 				// Primer nivel que ya no está en el origen: sólo se quita si lo
 				// había copiado Resguardo y el origen se pudo leer.
-				if !managed[strings.ToLower(r)] || !sourceOK || strings.HasPrefix(e.Name(), "_Espejo seguro (") {
+				if !managed[strings.ToLower(r)] || !sourceOK {
 					continue
 				}
 			} else if e.IsDir() {
-				if keepDirs[r] {
+				if keepDirs[k] {
 					walk(p, r)
 					continue
 				}
-				if _, isFile := all[r]; isFile {
+				if _, isFile := all[k]; isFile {
 					continue
 				}
 			} else {
 				name := e.Name()
 				if strings.HasSuffix(name, ".rsg") {
-					if _, ok := all[strings.TrimSuffix(r, ".rsg")]; ok {
+					if _, ok := all[strings.TrimSuffix(k, ".rsg")]; ok {
 						continue
 					}
 				}
-				if _, ok := all[r]; ok {
+				if _, ok := all[k]; ok {
 					continue
 				}
 			}
@@ -851,7 +878,10 @@ func (rc *RunCtx) mirrorClean(fsys FS, root string, all map[string]Entry, dirs, 
 			}
 			removed++
 			if rc.task.RestorePoints && !rc.task.Separated && rc.restoreTS != "" {
-				rc.keepRestorePoint(fsys, root, rc.restoreTS, r, p)
+				if _, err := rc.keepRestorePoint(fsys, root, rc.restoreTS, r, p); err != nil {
+					rc.log.Warn("Espejo: %s: %v", r, err)
+					continue
+				}
 				rc.log.Detail("Espejo: guardado en puntos de restauración %s", r)
 				continue
 			}
@@ -874,7 +904,9 @@ func (rc *RunCtx) mirrorClean(fsys FS, root string, all map[string]Entry, dirs, 
 	}
 	walk(root, "")
 	if removed > 0 {
-		if safeRoot != "" {
+		if rc.task.RestorePoints && !rc.task.Separated && rc.restoreTS != "" {
+			rc.log.Info("Espejo: %d %s en el origen; su copia quedó en %s", removed, plural(removed, "elemento borrado", "elementos borrados"), fsys.Join(root, restorePointsDir, rc.restoreTS))
+		} else if safeRoot != "" {
 			rc.log.Info("Espejo: %d elementos borrados en el origen se apartaron en %s", removed, safeRoot)
 		} else {
 			rc.log.Info("Espejo: se borraron %d elementos que ya no estaban en el origen", removed)
@@ -1096,19 +1128,29 @@ const restorePointsDir = "_Resguardo versiones"
 const restorePointsKeep = 5
 
 // keepRestorePoint aparta la versión que está en el destino antes de pisarla.
-func (rc *RunCtx) keepRestorePoint(fsys FS, root, ts, rel, target string) {
+// Si no se pudo guardar devuelve un error: quien llama NO tiene que pisarla.
+// undo la vuelve a su lugar (si después falla la copia).
+func (rc *RunCtx) keepRestorePoint(fsys FS, root, ts, rel, target string) (undo func(), err error) {
+	undo = func() {}
 	if _, err := fsys.Stat(target); err != nil {
-		return // no había nada que guardar
+		return undo, nil // no había nada que guardar
 	}
 	parts := append([]string{root, restorePointsDir, ts}, strings.Split(rel, "/")...)
 	dst := fsys.Join(parts...)
 	if err := fsys.MkdirAll(fsys.Dir(dst)); err != nil {
-		rc.log.Warn("No se pudo guardar el punto de restauración de %s: %v", rel, err)
-		return
+		return undo, fmt.Errorf("no se tocó, porque no se pudo guardar su versión anterior: %w", err)
 	}
 	if err := fsys.Rename(target, dst); err != nil {
-		rc.log.Warn("No se pudo guardar el punto de restauración de %s: %v", rel, err)
+		return undo, fmt.Errorf("no se tocó, porque no se pudo guardar su versión anterior: %w", err)
 	}
+	return func() {
+		if _, err := fsys.Stat(target); err == nil {
+			return // la copia nueva llegó a quedar
+		}
+		if err := fsys.Rename(dst, target); err != nil {
+			rc.log.Warn("%s: la copia falló y la versión anterior quedó en %s", rel, dst)
+		}
+	}, nil
 }
 
 // pruneRestorePoints deja sólo los últimos puntos de restauración.
@@ -1120,7 +1162,9 @@ func (rc *RunCtx) pruneRestorePoints(fsys FS, root string) {
 	}
 	var names []string
 	for _, e := range ents {
-		if e.IsDir() && e.Name() != "." && e.Name() != ".." {
+		// Sólo las carpetas con fecha: en la misma carpeta pueden estar las
+		// versiones de las tareas de Proyectos de DAW, que tienen su propia limpieza.
+		if _, ok := parseSnap(e.Name()); ok && e.IsDir() {
 			names = append(names, e.Name())
 		}
 	}
@@ -1168,3 +1212,14 @@ type renamedInfo struct {
 }
 
 func (r renamedInfo) Name() string { return r.name }
+
+func foldKeys[V any](m map[string]V) map[string]V {
+	if !foldRel {
+		return m
+	}
+	out := make(map[string]V, len(m))
+	for k, v := range m {
+		out[relKey(k)] = v
+	}
+	return out
+}

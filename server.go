@@ -235,6 +235,8 @@ type TaskView struct {
 	Queued  bool          `json:"queued"`
 	// SyncPending: cambios de la sincronización que esperan respuesta.
 	SyncPending int `json:"syncPending"`
+	// Waiting: discos que faltan y que la tarea está esperando.
+	Waiting []string `json:"waiting,omitempty"`
 }
 
 func (s *Server) taskViews() []TaskView {
@@ -242,7 +244,7 @@ func (s *Server) taskViews() []TaskView {
 	out := []TaskView{}
 	for _, t := range s.store.GetTasks() {
 		ts := s.store.State(t.ID)
-		v := TaskView{Task: t, NextRun: ts.NextRun, LastRun: ts.LastRun, SyncPending: len(ts.SyncPending)}
+		v := TaskView{Task: t, NextRun: ts.NextRun, LastRun: ts.LastRun, SyncPending: len(ts.SyncPending), Waiting: s.engine.Waiting(t.ID)}
 		h := s.store.History(t.ID)
 		v.Backups = len(h)
 		if len(h) > 0 {
@@ -523,6 +525,41 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request) {
 			return applySync(ctx, prog, s.store, t, set, s.log, acts)
 		})
 		writeJSON(w, map[string]any{"queued": len(acts)})
+	case "task/open":
+		// Abre la carpeta de destino de la tarea, o la de las versiones guardadas.
+		var b struct {
+			ID       string `json:"id"`
+			Versions bool   `json:"versions"`
+		}
+		_ = readBody(r, &b)
+		t, ok := s.store.GetTask(b.ID)
+		if !ok {
+			writeErr(w, 404, "no existe la tarea")
+			return
+		}
+		for _, d := range t.Destinations {
+			if d.Kind != "" && d.Kind != "local" {
+				continue
+			}
+			p := expandTokens(strings.TrimSpace(d.Path), &t)
+			if t.Type != TypeProjects {
+				rc := &RunCtx{task: t, settings: s.store.GetSettings(), store: s.store, log: s.log}
+				_, p, _ = rc.destLayout(LocalFS{}, p, TypeFull, "")
+			}
+			if b.Versions {
+				p = filepath.Join(p, restorePointsDir)
+			}
+			if fi, err := os.Stat(p); err == nil && fi.IsDir() {
+				openFolder(p)
+				writeJSON(w, map[string]bool{"ok": true})
+				return
+			}
+		}
+		if b.Versions {
+			writeErr(w, 404, "todavía no hay versiones guardadas en el destino de esta tarea")
+			return
+		}
+		writeErr(w, 404, "el destino no está disponible ahora")
 	case "asks/done":
 		var b struct {
 			ID string `json:"id"`

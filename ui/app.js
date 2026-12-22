@@ -303,7 +303,10 @@ async function poll() {
   S.lastDone = r.status.done;
   renderStatus();
   renderTransport();
-  if (S.view === "tareas") renderRail();
+  if (S.view === "tareas") {
+    renderRail();
+    if (taskSig(task(S.sel)) !== contentSig && task(S.sel)) renderContent();
+  }
   if (S.view === "registro") renderQueue();
 }
 
@@ -343,8 +346,17 @@ function renderTop() {
     ["tareas", "registro", "herramientas", "opciones", "acerca"].map((v) =>
       h("button", { "aria-current": S.view === v ? "page" : null, onclick: () => { S.view = v; render(); } },
         { tareas: "Tareas", registro: "Registro", herramientas: "Herramientas", opciones: "Opciones", acerca: "Acerca de" }[v])));
+  $("#topbar").replaceChildren(
+    h("div", { class: "brand" }, h("img", { src: "icono.png", alt: "" }), h("b", null, "Resguardo"),
+      S.data.instance ? h("span", { class: "tag" }, S.data.instance) : null),
+    nav, h("div", { class: "transport", id: "transport" }));
+  renderTransport();
+}
+
+// Lista de tareas activa (al pie de la columna de Tareas).
+function listPicker() {
   const lists = S.data.lists.length ? S.data.lists : [S.data.settings.currentList];
-  const listSel = h("select", {
+  return h("select", {
     "aria-label": "Lista de tareas", title: "Lista de tareas",
     onchange: async (e) => {
       const v = e.target.value;
@@ -362,12 +374,6 @@ function renderTop() {
     },
   }, lists.map((n) => h("option", { value: n, selected: n === S.data.settings.currentList }, n)),
   h("option", { value: "__nueva" }, "Nueva lista…"), h("option", { value: "__guardar" }, "Guardar como…"));
-
-  $("#topbar").replaceChildren(
-    h("div", { class: "brand" }, h("img", { src: "icono.png", alt: "" }), h("b", null, "Resguardo"),
-      S.data.instance ? h("span", { class: "tag" }, S.data.instance) : null),
-    nav, listSel, h("div", { class: "transport", id: "transport" }));
-  renderTransport();
 }
 
 function renderTransport() {
@@ -379,12 +385,13 @@ function renderTransport() {
   if (st.schedOff) kids.push(h("button", { class: "btn small", onclick: () => api("scheduler", { off: false }).then(poll) }, "Programador en pausa · reactivar"));
   const chip = updateChip();
   if (chip) kids.push(chip);
+  const busy = st.running || (st.queue || []).length;
   kids.push(
     h("button", { class: "btn", onclick: () => attempt(() => api("run", { all: true }), "Todas las tareas activas quedaron en la cola"), title: "Ejecutar todas las tareas activas" }, icon("all"), "Ejecutar todas"),
-    h("button", { class: "btn", disabled: !st.running && !(st.queue || []).length, onclick: () => api("pause", {}).then(poll), title: st.paused ? "Reanudar" : "Pausar" }, icon(st.paused ? "play" : "pause"), st.paused ? "Reanudar" : "Pausar"),
-    h("button", { class: "btn", disabled: !st.running, onclick: () => api("cancel", {}).then(poll), title: "Cancelar el respaldo en curso" }, icon("stop"), "Cancelar"),
+    busy && h("button", { class: "btn", onclick: () => api("pause", {}).then(poll), title: st.paused ? "Reanudar" : "Pausar" }, icon(st.paused ? "play" : "pause"), st.paused ? "Reanudar" : "Pausar"),
+    st.running && h("button", { class: "btn", onclick: () => api("cancel", {}).then(poll), title: "Cancelar el respaldo en curso" }, icon("stop"), "Cancelar"),
   );
-  el.replaceChildren(...kids);
+  el.replaceChildren(...kids.filter(Boolean));
 }
 
 // Aviso de versión nueva en la barra superior (sólo cuando hay algo que contar).
@@ -442,6 +449,10 @@ function renderStatus() {
       h("span", { class: "muted small" }, (st.queue || []).length ? (st.queue.length + " en cola") : ""));
   } else {
     let led = "ok", msg = "Todo al día";
+    const pend = (S.data.tasks || []).filter((t) => t.enabled && t.twoWay && t.syncPending);
+    const wait = (S.data.tasks || []).filter((t) => t.enabled && (t.waiting || []).length);
+    if (wait.length) { led = "dirty"; msg = wait.length === 1 ? wait[0].name + " espera " + wait[0].waiting.join(" y ") : wait.length + " tareas esperan un disco"; }
+    if (pend.length) { led = "dirty"; msg = pend.length === 1 ? pend[0].name + ": " + changes(pend[0].syncPending) + " para revisar" : pend.length + " tareas con cambios para revisar"; }
     if (st.lastResult === "errores") { led = "error"; msg = "El último respaldo tuvo errores"; }
     if ((st.queue || []).length) { led = "work"; msg = st.queue.length + " en cola" + (st.paused ? " (en pausa)" : ""); }
     const next = nextScheduled();
@@ -453,6 +464,8 @@ function renderStatus() {
         h("button", { class: "btn small ghost", onclick: () => api("ack", {}).then(poll) }, "Marcar como visto")) : h("span"));
   }
 }
+
+function changes(n) { return n + (n === 1 ? " cambio" : " cambios"); }
 
 function nextScheduled() {
   let best = null, name = "";
@@ -549,8 +562,22 @@ function renderAbout() {
     h("p", null, "Copia tus carpetas y tus proyectos de Ableton Live, Cubase y Pro Tools (con los samples que están afuera) en el horario que elijas, y se actualiza solo."),
     novedades(u.current),
     h("p", null, "Lo hace ", h("b", null, "Joaquín Nachman"), ", ingeniero de sonido, productor y cantante de Buenos Aires, en Claraboya Estudio."),
-    h("div", { class: "row wrap" }, link("instagram", "Claraboya Estudio en Instagram"), link("repo", "Código en GitHub")),
+    h("div", { class: "row wrap" }, link("instagram", "Claraboya Estudio en Instagram"), link("repo", "Código en GitHub"), h("button", { class: "btn", onclick: privacySheet }, "Privacidad y términos")),
     h("p", { class: "muted small", style: { marginTop: "18px" } }, "Usa 7-Zip (Igor Pavlov, LGPL), ptformat (Damien Zammit, LGPL), la tipografía Archivo (Omnibus-Type, OFL) y NSIS."));
+}
+
+function privacySheet() {
+  const p = (t, x) => h("p", null, h("b", null, t + " "), x);
+  sheet({ title: "Privacidad y términos", size: "md", body: h("div", { class: "prose" },
+    h("h3", null, "Privacidad"),
+    p("No junta datos tuyos.", "Resguardo no pide registro, no tiene publicidad ni estadísticas, y no le manda a nadie qué archivos tenés."),
+    p("Qué guarda en tu computadora.", "Las tareas, el historial, el registro y las opciones, en " + (S.data.dataDir || "su carpeta de datos") + ". Las contraseñas de FTP, correo o cifrado que cargues también quedan ahí: no las cargues en una computadora que no sea tuya."),
+    p("Cuándo usa internet.", "Para buscar y bajar versiones nuevas desde GitHub (que ve tu dirección IP, como cualquier página; se apaga en Opciones), y para lo que vos configures: destinos FTP o SFTP y avisos por correo. Si copiás a una carpeta de Google Drive, la sube el programa de Google."),
+    h("h3", null, "Términos de uso"),
+    p("Uso.", "Es gratis y lo podés usar en tus computadoras, para tus archivos o los que tengas permiso de copiar."),
+    p("Sin garantía.", "Se entrega como está. Ningún programa reemplaza tener más de una copia: revisá de vez en cuando que tus respaldos abran, y guardá lo importante en más de un lugar."),
+    p("Archivos borrados.", "Las copias apartadas ocupan lugar y las más viejas se borran solas según lo que elijas en cada tarea.")),
+    foot: [h("button", { class: "btn primary", onclick: () => $("#layer").replaceChildren() }, "Cerrar")] });
 }
 
 // Lo nuevo de la versión instalada (la última entrada de HISTORIA que coincide).
@@ -566,7 +593,7 @@ function novedades(ver) {
 function taskLed(t) {
   if (t.running) return "work";
   if (!t.enabled) return "off";
-  if (t.queued) return "dirty";
+  if (t.queued || (t.waiting || []).length || (t.twoWay && t.syncPending)) return "dirty";
   if (t.last && (t.last.status === "errores" || t.last.status === "fallido")) return "error";
   if (t.last) return "ok";
   return "off";
@@ -577,7 +604,7 @@ function renderRail() {
   const rail = $("#rail");
   if (!rail) return;
   const tasks = S.data.tasks || [];
-  const sig = JSON.stringify(tasks.map((t) => [t.id, t.name, t.enabled, t.group, taskLed(t), t.nextRun, t.type])) + S.sel;
+  const sig = JSON.stringify(tasks.map((t) => [t.id, t.name, t.enabled, t.group, taskLed(t), t.nextRun, t.type, t.waiting, t.syncPending, t.queued])) + S.sel + S.data.lists.length;
   if (sig === railSig && rail.childElementCount) return;
   railSig = sig;
   const groups = {};
@@ -589,7 +616,7 @@ function renderRail() {
       h("button", { class: "btn small ghost", title: "Ejecutar todas las tareas del grupo", onclick: () => attempt(() => api("run", { group: g }), "En la cola: grupo " + g) }, icon("play"), "Grupo")));
     for (const t of groups[g]) {
       const sub = t.type === "proyectos" ? "Proyectos" : t.twoWay ? "Sincronización" : TYPE_NAMES[t.type];
-      const when = !t.enabled ? "desactivada" : !ZERO(t.nextRun) ? "próximo " + fmtDate(t.nextRun) : t.type === "proyectos" && (t.projects.triggerOnSave || t.projects.triggerOnClose) ? "al guardar / cerrar" : "manual";
+      const when = !t.enabled ? "desactivada" : (t.waiting || []).length ? "espera " + t.waiting.join(" y ") : t.twoWay && t.syncPending ? changes(t.syncPending) + " para revisar" : !ZERO(t.nextRun) ? "próximo " + fmtDate(t.nextRun) : t.type === "proyectos" && (t.projects.triggerOnSave || t.projects.triggerOnClose) ? "al guardar / cerrar" : scheduleText(t).toLowerCase();
       list.append(h("button", {
         class: "task-item" + (t.enabled ? "" : " disabled"), role: "option", "aria-selected": t.id === S.sel ? "true" : "false",
         onclick: () => { S.sel = t.id; S.open = null; renderRail(); renderContent(); },
@@ -602,7 +629,8 @@ function renderRail() {
   rail.replaceChildren(
     h("div", { class: "rail-head" }, h("h2", { class: "grow" }, "Tareas"),
       h("button", { class: "btn small", onclick: newTaskDialog }, icon("plus"), "Nueva")),
-    list);
+    list,
+    h("label", { class: "rail-foot" }, h("span", null, "Lista"), listPicker()));
 }
 
 // ---------------------------------------------------------------------------
@@ -619,6 +647,9 @@ async function loadHistory(id, force) {
   return S.history[id];
 }
 
+let contentSig = "";
+function taskSig(t) { return t ? JSON.stringify([t.id, t.waiting, t.syncPending, t.enabled]) : ""; }
+
 async function renderContent() {
   const c = $("#content");
   if (!c) return;
@@ -633,9 +664,10 @@ async function renderContent() {
   }
   const facts = [
     h("span", null, "Cuándo: ", h("b", null, scheduleText(t))),
-    h("span", null, "Destino: ", h("b", null, (t.destinations || []).map(locText).join("  +  ") || "sin destino")),
+    t.type !== "ficticio" && h("span", null, "Origen: ", h("b", null, (t.sources || []).map(locText).join("  +  ") || "sin origen")),
+    t.type !== "ficticio" && h("span", null, "Destino: ", h("b", null, (t.destinations || []).map(locText).join("  +  ") || "sin destino")),
     h("span", null, "Último: ", h("b", null, t.last ? fmtDate(t.last.finished || t.last.started) : "nunca")),
-  ];
+  ].filter(Boolean);
   if (!ZERO(t.nextRun) && t.enabled) facts.push(h("span", null, "Próximo: ", h("b", null, fmtDate(t.nextRun))));
   const head = h("div", { class: "task-head" },
     h("div", { style: { minWidth: 0 } },
@@ -648,8 +680,13 @@ async function renderContent() {
       h("button", { class: "btn", onclick: () => taskMenu(t) }, "Más…")));
   const body = h("div", { id: "taskbody" });
   c.replaceChildren(h("div", { style: { maxWidth: "1200px" } }, head, body));
+  contentSig = taskSig(t);
+  if ((t.waiting || []).length) {
+    body.append(h("div", { class: "note-box" }, "Falta " + t.waiting.join(" y ") + ": puede ser un disco desconectado o Google Drive que todavía no arrancó. " +
+      "La copia se hace sola apenas aparezca."));
+  }
   if (t.twoWay && t.syncPending) {
-    body.append(h("div", { class: "note-box" }, t.syncPending + (t.syncPending === 1 ? " cambio espera" : " cambios esperan") + " tu respuesta. ",
+    body.append(h("div", { class: "note-box row-note" }, h("span", null, changes(t.syncPending) + (t.syncPending === 1 ? " espera" : " esperan") + " tu respuesta."),
       h("button", { class: "btn small primary", onclick: () => openSyncReview(t) }, "Revisar")));
   }
   if (!(t.destinations || []).length && t.type !== "ficticio") {
@@ -672,6 +709,8 @@ function taskMenu(t) {
       item(t.enabled ? "Desactivar la tarea" : "Activar la tarea", async () => { await attempt(() => api("task/toggle", { ids: [t.id] })); await reload(); }),
       item("Clonar", async () => { const c = await attempt(() => api("task/clone", { id: t.id })); if (c) { S.sel = c.id; await reload(); } }),
       t.type !== "proyectos" && t.type !== "ficticio" ? item("Reiniciar (el próximo respaldo será completo)", async () => attempt(() => api("task/reset", { id: t.id }), "El próximo respaldo será completo")) : null,
+      t.type !== "ficticio" ? item("Abrir la carpeta de destino", () => attempt(() => api("task/open", { id: t.id }))) : null,
+      t.type !== "ficticio" ? item("Abrir las versiones anteriores guardadas", () => attempt(() => api("task/open", { id: t.id, versions: true }))) : null,
       item("Subir en la lista", async () => { await api("task/move", { id: t.id, delta: -1 }); await reload(); }),
       item("Bajar en la lista", async () => { await api("task/move", { id: t.id, delta: 1 }); await reload(); }),
       item("Borrar la tarea…", () => deleteTask(t), "danger")),
@@ -966,7 +1005,7 @@ function newTaskDialog() {
 
 // Ejecutar a mano: antes de copiar muestra qué se va a copiar.
 // Lista larga completa (pedido de Joaquín: ver ENTERO lo que se va a hacer).
-// Se dibuja de a tandas para no trabar la ventana, con un buscador y un botón
+// Se dibuja de a tandas mientras se baja, con un buscador y un botón
 // para guardarla como texto.
 function longList(items, row, textOf, fileName) {
   const box = h("div", { class: "items full" });
@@ -980,11 +1019,17 @@ function longList(items, row, textOf, fileName) {
     count.textContent = q ? list.length + " de " + items.length : items.length + (items.length === 1 ? " archivo" : " archivos");
     let i = 0;
     const step = () => {
-      if (my !== token) return;
       const frag = document.createDocumentFragment();
-      for (const end = Math.min(i + 400, list.length); i < end; i++) frag.append(row(list[i]));
+      for (const end = Math.min(i + 300, list.length); i < end; i++) frag.append(row(list[i]));
       box.append(frag);
-      if (i < list.length) setTimeout(step, 0);
+      if (i >= list.length) return;
+      // La tanda siguiente se dibuja al acercarse al final: así entran cientos de miles.
+      const io = new IntersectionObserver((es) => {
+        if (!es.some((e) => e.isIntersecting)) return;
+        io.disconnect();
+        if (my === token) step();
+      }, { rootMargin: "1500px" });
+      io.observe(box.lastElementChild);
     };
     step();
   };
@@ -1003,7 +1048,9 @@ async function runWithPreview(t) {
   if (t.type !== "completo" && t.type !== "incremental" && t.type !== "diferencial") return go();
   const close = sheet({ title: "Vista previa: " + t.name, size: "md", body: h("p", { class: "muted" }, "Comparando el origen con el destino…") });
   let p;
-  try { p = await api("preview", { id: t.id }); } catch (e) { close(); toast(e.message, true); return; }
+  const waiting = $("#layer").firstElementChild;
+  try { p = await api("preview", { id: t.id }); } catch (e) { if ($("#layer").firstElementChild === waiting) close(); toast(e.message, true); return; }
+  if ($("#layer").firstElementChild !== waiting) return; // la cerró mientras comparaba
   if (!p.supported) { close(); return go(); }
   const kindTag = { nuevo: ["green", "nuevo"], modificado: ["amber", "modificado"], quitar: ["red", "se quita"] };
   const total = (p.dests || []).reduce((n, d) => n + d.new + d.changed + d.removed, 0);
@@ -1110,6 +1157,22 @@ function connectDrives(t) {
   return out;
 }
 
+// Las tres maneras de copiar (antes eran dos casillas en pestañas distintas).
+function copyModes(t, redraw) {
+  const cur = t.twoWay ? "dos" : t.mirror ? "espejo" : "sumar";
+  const can = canTwoWay(t) || t.twoWay;
+  const opt = (v, title, text, off) => h("label", { class: "type-opt" + (off ? " off" : "") },
+    h("input", { type: "radio", name: "tmode", disabled: off, checked: cur === v, onchange: () => { t.twoWay = v === "dos"; t.mirror = v === "espejo"; redraw(); } }),
+    h("b", null, title), h("small", null, text));
+  return h("div", null, h("div", { class: "types modes" },
+    opt("sumar", "Sumar", "Lo que borrás en el origen queda en el destino."),
+    opt("espejo", "Espejo", "El destino queda igual al origen: lo que borrás también se va."),
+    opt("dos", "En los dos sentidos", "Para trabajar de los dos lados. Lo del destino siempre se pregunta.", !can)),
+    cur === "espejo" ? h("p", { class: "muted small" }, "Lo que se quita no se borra enseguida: se aparta en “_Espejo seguro”, o en los puntos de restauración si están activados.") : null,
+    cur === "dos" && canTwoWay(t) ? h("p", { class: "muted small" }, "Lo que cambia en el origen se sube solo. La primera vez no copia nada: te muestra lo que es distinto y elegís. Siempre guarda puntos de restauración.") : null,
+    !canTwoWay(t) ? h("p", { class: "muted small" }, "“En los dos sentidos” necesita un solo origen y un solo destino, carpetas de esta computadora (sirve la de Google Drive), sin cifrar.") : null);
+}
+
 // ----- Sincronizar en los dos sentidos -----
 function canTwoWay(t) {
   const s = t.sources || [], d = t.destinations || [];
@@ -1161,13 +1224,13 @@ async function openSyncReview(t) {
     h("p", { class: "muted small" }, "Origen: ", h("code", null, r.origen), h("br"), "Destino: ", h("code", null, r.destino)),
     r.primera ? h("div", { class: "note-box" }, "Es la primera sincronización: no se copió nada solo. Elegí qué hacer con lo que es distinto entre los dos lados.") : null,
     groups,
-    h("p", { class: "muted small" }, "Nada se pierde: lo que se reemplace o se borre queda en “_Resguardo versiones”, en el destino."));
+    h("p", { class: "muted small" }, "Lo que se reemplace o se borre queda en “_Resguardo versiones”, en el destino. Se guardan las últimas 5 veces."));
   const apply = async () => {
     const actions = r.items.filter((it) => choice[it.rel] && choice[it.rel] !== "omitir").map((it) => ({ rel: it.rel, action: choice[it.rel] }));
     if (!actions.length) { $("#layer").replaceChildren(); return; }
     const dels = r.items.filter((it) => SYNC_DELETES[it.kind] && choice[it.rel] === SYNC_DELETES[it.kind]).length;
     if (dels) {
-      const ok = await confirmSheet("Borrar " + dels + (dels === 1 ? " archivo" : " archivos"), h("p", null, "Elegiste borrar " + dels + (dels === 1 ? " archivo" : " archivos") + " que ya no estaban del otro lado. Quedan guardados en “_Resguardo versiones”."), "Borrar", true,
+      const ok = await confirmSheet("Borrar " + dels + (dels === 1 ? " archivo" : " archivos"), h("p", null, "Elegiste borrar " + dels + (dels === 1 ? " archivo" : " archivos") + " que ya no estaban del otro lado. Quedan en “_Resguardo versiones” (las últimas 5 veces)."), "Borrar", true,
         () => "Se van a borrar " + dels + (dels === 1 ? " archivo" : " archivos") + ". ¿Seguís?");
       if (!ok) return;
     }
@@ -1264,16 +1327,13 @@ function editorPane(t, tab, redraw) {
             h("datalist", { id: "groups" }, [...new Set((S.data.tasks || []).map((x) => x.group).filter(Boolean))].map((g) => h("option", { value: g }))))),
         t.type !== "ficticio" && t.type !== "proyectos" ? h("div", { class: "block" },
           h("h3", null, "Cómo copia"),
-          h("p", { class: "muted small" }, "Cada respaldo actualiza la misma copia en el destino: copia los archivos nuevos y los que cambiaron (compara la fecha de modificación y el tamaño con la copia). Así, si guardaste otra vez un proyecto, se copia aunque no sea un archivo nuevo."),
+          h("p", { class: "muted small" }, "Cada respaldo copia los archivos nuevos y los que cambiaron (otra fecha u otro tamaño)."),
+          ["", "ninguna"].includes(t.compression || "") ? copyModes(t, redraw) : null,
           (t.sources || []).length === 1 && isDriveRootPath(t.sources[0].path) ? h("p", { class: "muted small" }, "El origen es un disco entero: se copia lo que tiene adentro directo en el destino, sin crear una carpeta con la letra del disco, y sin la papelera ni las carpetas del sistema.") :
           (t.sources || []).length === 1 ? fCheck(t, "contentsOnly", "Copiar sólo lo que hay adentro, sin crear la carpeta del origen", "Sirve para seguir actualizando una copia que ya tenés en el destino.", redraw) : null,
           layoutPreview(t),
-          canTwoWay(t) ? fCheck(t, "twoWay", "Sincronizar en los dos sentidos", "Lo nuevo o modificado en el origen se copia solo al destino. Lo que cambie en el destino (por ejemplo, si trabajás desde la notebook en la carpeta del Drive) nunca se trae solo: te pregunta. Si un archivo cambió de los dos lados o se borró de un lado, también te pregunta.", redraw) : null,
-          t.twoWay && canTwoWay(t) ? h("div", { class: "note-box" }, "La primera vez no copia nada solo: te muestra todo lo que es distinto entre los dos lados para que decidas. En este modo siempre se guardan puntos de restauración, y el Espejo no se usa (los borrados se preguntan).") : null,
-          t.twoWay && !canTwoWay(t) ? h("div", { class: "note-box" }, "Para sincronizar en los dos sentidos la tarea tiene que tener un solo origen y un solo destino, carpetas de esta computadora (la carpeta de Google Drive para escritorio sirve), sin comprimir ni cifrar.") : null,
           ["", "ninguna"].includes(t.compression || "") && !t.twoWay ? fCheck(t, "restorePoints", "Guardar puntos de restauración", "Antes de reemplazar o quitar un archivo del destino, guarda la versión anterior en “_Resguardo versiones”, en una carpeta con la fecha. Se conservan los últimos 5: al hacer el sexto se borra el más viejo.") : null,
           !["", "ninguna", "individual"].includes(t.compression || "") ? h("div", { class: "note-box" }, "Con compresión en un solo archivo, el archivo lleva el nombre de la tarea (Compresión → Sin comprimir para tener las carpetas sueltas).") : null,
-          !t.mirror && !t.twoWay ? h("p", { class: "muted small" }, "Para que lo que borrás en el origen también se vaya del destino, activá Espejo en Avanzado.") : null,
           t.twoWay ? null : fCheck(t, "includeSubdirs", "Incluir subcarpetas")) : null,
         t.type !== "ficticio" && isWin() ? fCheck(t, "useVSS", "Usar instantáneas de volumen (VSS) para copiar archivos abiertos", "Necesita ejecutar Resguardo como administrador.") : null,
       ];
@@ -1424,7 +1484,6 @@ function editorPane(t, tab, redraw) {
       return [
         h("h2", null, "Avanzado"),
         t.type !== "proyectos" ? h("div", { class: "block" },
-          fCheck(t, "mirror", "Espejo: quitar del destino lo que se borró en el origen", "Lo quitado se aparta en una carpeta “_Espejo seguro” (se cambia en Opciones), o en los puntos de restauración si están activados. Nunca toca lo que está fuera de las carpetas de origen.") ,
           fCheck(t, "absolutePaths", "Usar rutas completas (C\\Usuarios\\…) dentro del respaldo"),
           fCheck(t, "topParentDir", "Guardar todos los respaldos de la tarea dentro de una carpeta con su nombre"),
           fCheck(t, "ignoreEmptyDirs", "Ignorar carpetas vacías")) : null,

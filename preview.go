@@ -71,7 +71,7 @@ func PreviewTask(ctx context.Context, st *Store, task Task, settings Settings, l
 		srcPaths = append(srcPaths, expandTokens(p, &task))
 	}
 	entries, _, err := ScanSources(ctx, srcPaths, ScanOptions{Subdirs: task.IncludeSubdirs, AbsolutePaths: task.AbsolutePaths,
-		ContentsOnly: isContentsOnly(task), FollowReparse: !settings.IgnoreReparsePoints, Filter: filter}, log)
+		ContentsOnly: isContentsOnly(task), FollowReparse: !settings.IgnoreReparsePoints, Filter: filter, Unreadable: &rc.unreadable}, log)
 	if err != nil {
 		return out, err
 	}
@@ -91,6 +91,7 @@ func PreviewTask(ctx context.Context, st *Store, task Task, settings Settings, l
 			files[e.Rel] = e
 		}
 	}
+	folded, foldedTops := foldKeys(files), foldKeys(tops)
 	out.Files = len(files)
 	rels := make([]string, 0, len(files))
 	for r := range files {
@@ -109,6 +110,11 @@ func PreviewTask(ctx context.Context, st *Store, task Task, settings Settings, l
 			} else {
 				pd.More++
 			}
+		}
+		if miss := missingRoot(dest); miss != "" {
+			pd.Error = miss + " no está conectado"
+			out.Dests = append(out.Dests, pd)
+			continue
 		}
 		fsys, base, err := openFS(dest, settings)
 		if err != nil {
@@ -149,6 +155,9 @@ func PreviewTask(ctx context.Context, st *Store, task Task, settings Settings, l
 						continue
 					}
 					r := rel + "/" + n
+					if underAny(r, rc.unreadable) {
+						continue
+					}
 					if mirrorFilteredOut(filter, srcRoot, topReal, r, de) {
 						continue // excluido por los filtros: el espejo no lo toca
 					}
@@ -156,7 +165,7 @@ func PreviewTask(ctx context.Context, st *Store, task Task, settings Settings, l
 						walk(fsys.Join(dir, n), r)
 						continue
 					}
-					if _, ok := files[strings.TrimSuffix(r, suffix)]; !ok {
+					if _, ok := folded[strings.TrimSuffix(relKey(r), suffix)]; !ok {
 						pd.Removed++
 						add(PreviewItem{Rel: r, Size: de.Size(), Kind: "quitar"})
 					}
@@ -174,7 +183,7 @@ func PreviewTask(ctx context.Context, st *Store, task Task, settings Settings, l
 				if ents, err := fsys.ReadDir(root); err == nil {
 					for _, de := range ents {
 						n := de.Name()
-						if _, ok := tops[n]; ok || !managed[strings.ToLower(n)] {
+						if _, ok := foldedTops[relKey(n)]; ok || isReservedTop(n) || underAny(n, rc.unreadable) || !managed[strings.ToLower(n)] {
 							continue
 						}
 						pd.Removed++

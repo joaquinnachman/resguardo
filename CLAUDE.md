@@ -4,12 +4,7 @@ App de respaldos para músicos (Go + interfaz HTML embebida en `ui/`). La interf
 
 ## Compilar en el entorno de Claude
 
-El acceso a `proxy.golang.org` y a `golang.org/x` puede estar bloqueado. Si es así, clonar los módulos `golang.org/x/*` desde sus espejos de GitHub (`github.com/golang/sys`, `crypto`, `net`, `text`, `term`, `sync`, en versiones compatibles con Go 1.24) y armar un `go.local.mod` con `replace` hacia esas copias (está en `.gitignore`). Después:
-
-```
-export GOPROXY=direct GOSUMDB=off GOTOOLCHAIN=local GOFLAGS="-mod=mod -modfile=go.local.mod"
-go test ./... && ./build.sh
-```
+`go.mod` fija Go 1.26.12 y las dependencias están en `go.sum`: alcanza con `GOTOOLCHAIN=go1.26.12 go test ./... && ./build.sh` (el proxy de Go responde desde el 22/12/2026; ya no hacen falta `go.local.mod` ni espejos). Antes de publicar: `GOOS=windows govulncheck .` y `GOOS=darwin govulncheck .` sin fallas; si las hay, subir Go o la librería. Go 1.26 pide macOS 12 (Go 1.27 pediría 13).
 
 El instalador de Windows sale de `installer/resguardo.nsi` con NSIS (`apt-get install nsis`; `build.sh` lo arma si encuentra `makensis`). Es de 64 bits e instala por usuario en `%LOCALAPPDATA%\Programs\Resguardo`, para que la actualización automática pueda reemplazar el .exe. Se puede probar con Wine 64 bits (`/usr/lib/wine/wine64`, con Xvfb y xdotool para tocar botones). Wine se cae con "free(): invalid pointer" si hereda el entorno completo de la sesión de Claude: hay que arrancarlo con entorno limpio, por ejemplo `env -i HOME=/root PATH=/usr/bin:/bin DISPLAY=:99 WINEPREFIX=... WINEDEBUG=-all /usr/lib/wine/wine64 ...`.
 
@@ -64,4 +59,15 @@ Probado bajo Wine: con Q: ausente la tarea quedó esperando y corrió sola al ap
 
 ## Pendiente para la próxima versión (no publicar hasta que Joaquín lo pida)
 
-Nada (sólo la entrada duplicada de `HISTORIA`, ya corregida).
+Revisión completa del 22/12/2026 (hecha, sin publicar; pruebas en `safety_test.go`, las cinco primeras fallan con la 1.3.5):
+
+1. `pruneRestorePoints` borraba cualquier carpeta de `_Resguardo versiones`, también las de Proyectos de DAW: ahora sólo las que son una fecha (`parseSnap`).
+2. El espejo podía sacar `_Resguardo versiones` / `_Espejo seguro` del destino si el origen tenía las suyas: `isReservedTop` (ni se copian ni se tocan en la raíz).
+3. Si no se puede guardar la versión anterior, NO se pisa ni se borra el archivo (`keepRestorePoint` devuelve error y `undo`; `keepOriginPoint` devuelve error). Si falla la copia, la anterior vuelve a su lugar.
+4. Regresión de la 1.3.5: con un destino desconectado no se copiaba a ninguno. Ahora `canRunNow` / `missingRoot`: copia a los que están y completa el otro cuando aparece.
+5. Sincronización: un lado vacío de golpe, el destino que desapareció o una carpeta que no se pudo leer (`ScanOptions.Unreadable`, `underAny`) no cuentan como borrado. Cancelar no pierde la foto; si el destino cambió mientras se subía, no se pisa.
+6. Mayúsculas: en Windows y Mac se compara sin distinguirlas (`foldRel`, `relKey`, `matchCase`).
+7. Go 1.24.7 → 1.26.12 y librerías al día: govulncheck pasó de 50 fallas a 0.
+8. Interfaz: Pausar y Cancelar sólo cuando hay algo corriendo; la lista de tareas al pie de la columna; el estado de abajo dice si hay cambios para revisar o un disco que falta; Sumar / Espejo / En los dos sentidos como una sola elección en General (`copyModes`; se sacó Espejo de Avanzado); origen en el encabezado; Más… → abrir destino / versiones guardadas (`task/open`); listas largas de a tandas al bajar (probado con 60.000); Privacidad y términos en Acerca de.
+
+Sin hacer: las contraseñas (FTP, correo, cifrado) se guardan sin cifrar en la carpeta de datos (en Windows se podría usar DPAPI). Actualización automática 1.3.5 → siguiente: probarla bajo Wine antes de publicar, porque cambia la versión de Go.

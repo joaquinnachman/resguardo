@@ -239,6 +239,9 @@ func relForAbsolute(abs string) string {
 }
 
 type ScanOptions struct {
+	// Unreadable junta las rutas relativas que no se pudieron leer ("" = todo el
+	// origen): lo que cuelga de ellas NO se puede tomar como borrado.
+	Unreadable      *[]string
 	Subdirs         bool
 	IgnoreEmptyDirs bool
 	AbsolutePaths   bool
@@ -309,6 +312,9 @@ func ScanSources(ctx context.Context, sources []string, opt ScanOptions, log *Lo
 			}
 			entries, err := os.ReadDir(dirRead)
 			if err != nil {
+				if opt.Unreadable != nil {
+					*opt.Unreadable = append(*opt.Unreadable, rel)
+				}
 				warnings = append(warnings, fmt.Sprintf("No se pudo leer %s: %v", dirReal, err))
 				return 0, nil
 			}
@@ -330,7 +336,13 @@ func ScanSources(ctx context.Context, sources []string, opt ScanOptions, log *Lo
 					fi, err = d.Info()
 				}
 				if err != nil {
+					if !os.IsNotExist(err) && opt.Unreadable != nil {
+						*opt.Unreadable = append(*opt.Unreadable, r)
+					}
 					continue
+				}
+				if rel == "" && isReservedTop(name) {
+					continue // lo que Resguardo guardó ahí de otra tarea (versiones, espejo seguro)
 				}
 				if opt.Filter != nil && !opt.Filter.Allowed(pReal, fi, parentName) {
 					continue
@@ -427,3 +439,31 @@ func isNeverCopyFile(name string) bool { return neverCopyFiles[strings.ToLower(n
 var neverCopyDirs = map[string]bool{"$recycle.bin": true, "recycler": true, "recycled": true, "system volume information": true}
 
 func isNeverCopyDir(name string) bool { return neverCopyDirs[strings.ToLower(name)] }
+
+// foldRel: en Windows y Mac "Tema.cpr" y "tema.cpr" son el mismo archivo.
+var foldRel = runtime.GOOS != "linux"
+
+func relKey(rel string) string {
+	if foldRel {
+		return strings.ToLower(rel)
+	}
+	return rel
+}
+
+// underAny: la ruta es una de esas o está adentro ("" = todo).
+func underAny(rel string, list []string) bool {
+	k := relKey(rel)
+	for _, u := range list {
+		u = relKey(u)
+		if u == "" || k == u || strings.HasPrefix(k, u+"/") {
+			return true
+		}
+	}
+	return false
+}
+
+// isReservedTop: carpetas que Resguardo crea en la raíz de un destino. No se
+// copian como si fueran datos ni las toca el espejo de otra tarea.
+func isReservedTop(name string) bool {
+	return strings.EqualFold(name, restorePointsDir) || strings.HasPrefix(name, "_Espejo seguro (")
+}

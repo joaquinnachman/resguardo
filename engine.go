@@ -64,7 +64,7 @@ type Engine struct {
 	drives map[string]bool // raíz de disco → estaba conectado
 	// waiting: tareas que no se pudieron hacer porque faltaba un disco → los discos que faltaban
 	waiting map[string][]string
-	quit   chan struct{}
+	quit    chan struct{}
 }
 
 func NewEngine(store *Store, log *Logger) *Engine {
@@ -342,7 +342,13 @@ func (e *Engine) execute(j *Job) {
 		// error; la tarea se hace sola cuando aparezca.
 		if miss := missingDrives(task); len(miss) > 0 {
 			e.waitForDrives(task, miss)
-			return
+			if !canRunNow(task) {
+				return
+			}
+		} else {
+			e.mu.Lock()
+			delete(e.waiting, task.ID)
+			e.mu.Unlock()
 		}
 	}
 	if s.NoRunOnBattery && j.Reason != "manual" && onBattery() {
@@ -409,7 +415,7 @@ func (e *Engine) execute(j *Job) {
 		e.log.Error("── Falló: %s: %v", what, err)
 		result = "errores"
 	case rc.errors > 0:
-		e.log.Warn("── Terminado con %d errores: %s · %d archivos · %s · %s", rc.errors, what, rc.files, humanBytes(rc.bytes), dur)
+		e.log.Warn("── Terminado con %d %s: %s · %d archivos · %s · %s", rc.errors, plural(rc.errors, "error", "errores"), what, rc.files, humanBytes(rc.bytes), dur)
 		result = "errores"
 	default:
 		e.log.Info("── Terminado: %s · %d archivos · %s · %s", what, rc.files, humanBytes(rc.bytes), dur)

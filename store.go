@@ -413,3 +413,17 @@ func sanitizeName(n string) string {
 	}
 	return n
 }
+
+// SetVolume guarda el número de serie de un disco. Reemplaza el mapa entero:
+// otro hilo puede estar guardando el estado al mismo tiempo.
+func (s *Store) SetVolume(taskID, root, serial string) {
+	st := s.State(taskID)
+	s.mu.Lock()
+	m := make(map[string]string, len(st.Volumes)+1)
+	for k, v := range st.Volumes {
+		m[k] = v
+	}
+	m[root] = serial
+	st.Volumes = m
+	s.mu.Unlock()
+}

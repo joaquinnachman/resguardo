@@ -160,16 +160,14 @@ func (e *Engine) driveArrived(root string) {
 		}
 		st := e.store.State(t.ID)
 		if serial != "" {
-			if st.Volumes == nil {
-				st.Volumes = map[string]string{}
-			}
 			k := strings.ToLower(root)
 			if old := st.Volumes[k]; old != "" && old != serial {
 				e.log.Warn("Se conectó un disco en %s, pero no es el de la tarea %q: no se copia nada", root, t.Name)
 				continue
 			}
-			st.Volumes[k] = serial
-			_ = e.store.SaveState(t.ID)
+			if st.Volumes[k] != serial {
+				e.store.SetVolume(t.ID, k, serial)
+			}
 		}
 		if !ready {
 			e.log.Info("Se conectó %s (tarea %q), pero falta otro disco de la tarea", root, t.Name)
@@ -227,6 +225,38 @@ func missingDrives(t Task) []string {
 		}
 	}
 	return out
+}
+
+// missingRoot devuelve el disco del destino si no está conectado ("" si está).
+func missingRoot(l Location) string {
+	if l.Kind != "" && l.Kind != "local" {
+		return ""
+	}
+	if r := rootOfPath(l.Path); r != "" && !driveConnected(r) {
+		return r
+	}
+	return ""
+}
+
+// canRunNow: hay al menos un origen y un destino disponibles. Si falta sólo
+// uno de varios destinos, se copia a los que están (y al otro cuando aparezca).
+func canRunNow(t Task) bool {
+	some := func(ls []Location) bool {
+		for _, l := range ls {
+			if missingRoot(l) == "" {
+				return true
+			}
+		}
+		return len(ls) == 0
+	}
+	return some(t.Sources) && some(t.Destinations)
+}
+
+// Waiting: discos que espera la tarea (nil si no espera ninguno).
+func (e *Engine) Waiting(taskID string) []string {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.waiting[taskID]
 }
 
 // waitForDrives anota la tarea para hacerla apenas aparezcan sus discos.

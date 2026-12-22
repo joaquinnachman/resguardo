@@ -77,7 +77,7 @@ func syncSkip(rel string) bool {
 	if i := strings.IndexByte(rel, '/'); i >= 0 {
 		first = rel[:i]
 	}
-	if first == restorePointsDir || strings.HasPrefix(first, "_Espejo seguro (") {
+	if isReservedTop(first) {
 		return true
 	}
 	base := strings.ToLower(filepath.Base(rel))
@@ -85,7 +85,7 @@ func syncSkip(rel string) bool {
 	case "desktop.ini", "thumbs.db", ".ds_store", "icon\r":
 		return true
 	}
-	return strings.HasSuffix(base, ".rsgtmp") || strings.HasPrefix(base, "~$") || strings.HasPrefix(base, ".~lock.")
+	return strings.HasSuffix(base, ".rsgtmp") || strings.HasPrefix(base, "~$") || strings.HasPrefix(base, ".~lock.") || strings.HasSuffix(base, ".tmp.drivedownload") || strings.HasSuffix(base, ".tmp.driveupload")
 }
 
 // syncRoots devuelve las dos carpetas que se sincronizan, la raíz del destino
@@ -123,12 +123,12 @@ func syncRoots(rc *RunCtx) (a, b, root, inRoot string, err error) {
 	return a, b, root, inRoot, nil
 }
 
-func scanSyncSide(ctx context.Context, dir string, filter *Filter, s Settings, log *Logger) (map[string]*Entry, error) {
+func scanSyncSide(ctx context.Context, dir string, filter *Filter, s Settings, log *Logger, unreadable *[]string) (map[string]*Entry, error) {
 	out := map[string]*Entry{}
 	if fi, err := os.Stat(dir); err != nil || !fi.IsDir() {
 		return out, err
 	}
-	ents, warns, err := ScanSources(ctx, []string{dir}, ScanOptions{Subdirs: true, ContentsOnly: true, FollowReparse: !s.IgnoreReparsePoints, Filter: filter}, log)
+	ents, warns, err := ScanSources(ctx, []string{dir}, ScanOptions{Subdirs: true, ContentsOnly: true, FollowReparse: !s.IgnoreReparsePoints, Filter: filter, Unreadable: unreadable}, log)
 	if err != nil {
 		return nil, err
 	}
@@ -155,6 +155,9 @@ func runSync(rc *RunCtx, rec *BackupRecord, filter *Filter) (*BackupRecord, erro
 		return nil, fmt.Errorf("no se encontró el origen %s: no se sincroniza nada", a)
 	}
 	if fi, err := os.Stat(root); err != nil || !fi.IsDir() {
+		if len(rc.store.State(task.ID).Sync) > 0 {
+			return nil, fmt.Errorf("no se encontró el destino %s, que ya estaba sincronizado: no se toca nada", root)
+		}
 		// La carpeta del destino tiene que existir (un disco o el Drive desconectado no se trata como "todo borrado").
 		if err := os.MkdirAll(root, 0o755); err != nil {
 			return nil, fmt.Errorf("no se pudo usar el destino %s: %v", root, err)
@@ -162,11 +165,12 @@ func runSync(rc *RunCtx, rec *BackupRecord, filter *Filter) (*BackupRecord, erro
 	}
 	rc.log.Info("Sincronizar en los dos sentidos: %s ↔ %s", a, b)
 	rc.prog.Set("Comparando los dos lados")
-	ea, err := scanSyncSide(rc.ctx, a, filter, rc.settings, rc.log)
+	var unreadable []string
+	ea, err := scanSyncSide(rc.ctx, a, filter, rc.settings, rc.log, &unreadable)
 	if err != nil {
 		return nil, err
 	}
-	eb, err := scanSyncSide(rc.ctx, b, filter, rc.settings, rc.log)
+	eb, err := scanSyncSide(rc.ctx, b, filter, rc.settings, rc.log, &unreadable)
 	if err != nil && !os.IsNotExist(err) {
 		return nil, err
 	}
@@ -176,6 +180,19 @@ func runSync(rc *RunCtx, rec *BackupRecord, filter *Filter) (*BackupRecord, erro
 	if prev == nil {
 		prev = map[string]SyncStamp{}
 	}
+	// Un lado vacío de golpe no es "borré todo": es un disco que falló o un Drive
+	// que todavía no cargó.
+	if len(prev) >= 5 && (len(ea) == 0 || len(eb) == 0) {
+		empty := a
+		if len(eb) == 0 {
+			empty = b
+		}
+		return nil, fmt.Errorf("%s aparece vacío y la última vez tenía archivos: no se toca nada. Si lo vaciaste a propósito, usá Más… → Reiniciar", empty)
+	}
+	if underAny("", unreadable) {
+		return nil, errors.New("no se pudo leer uno de los dos lados: no se sincroniza nada")
+	}
+	eb, prev = matchCase(ea, eb), matchCase(ea, prev)
 	rels := map[string]bool{}
 	for r := range ea {
 		rels[r] = true
@@ -198,6 +215,12 @@ func runSync(rc *RunCtx, rec *BackupRecord, filter *Filter) (*BackupRecord, erro
 	for _, r := range keys {
 		sa, sb := sideOf(ea[r]), sideOf(eb[r])
 		p, known := prev[r]
+		if underAny(r, unreadable) {
+			if known {
+				next[r] = p // no se pudo leer: ni se copia ni se da por borrado
+			}
+			continue
+		}
 		kind := ""
 		switch {
 		case !sa.Has && !sb.Has:
@@ -287,27 +310,42 @@ func runSync(rc *RunCtx, rec *BackupRecord, filter *Filter) (*BackupRecord, erro
 		total += ea[r].Size
 	}
 	rc.prog.SetTotals(len(uploads), total)
-	failed := 0
 	for _, r := range uploads {
+		keepPrev := func() {
+			if p, ok := prev[r]; ok {
+				next[r] = p
+			}
+		}
 		if rc.ctx.Err() != nil {
-			break
+			keepPrev() // cancelado: lo que faltaba se sube la próxima vez
+			continue
 		}
 		e := ea[r]
 		target := filepath.Join(b, filepath.FromSlash(r))
 		rc.prog.SetCurrent(r)
-		rc.keepRestorePoint(LocalFS{}, root, rc.restoreTS, joinRel(inRoot, r), target)
-		info, err := os.Stat(e.Abs)
+		if !sameSide(statSide(target), sideOf(eb[r])) {
+			rc.log.Warn("%s cambió en el destino mientras se sincronizaba: se revisa la próxima vez", r)
+			keepPrev()
+			continue
+		}
+		undo, err := rc.keepRestorePoint(LocalFS{}, root, rc.restoreTS, joinRel(inRoot, r), target)
+		var info os.FileInfo
+		if err == nil {
+			info, err = os.Stat(e.Abs)
+		}
 		if err == nil {
 			err = rc.copier.CopyFile(LocalFS{}, e.Abs, target, info, false)
 		}
+		if errors.Is(err, errChangedDuringCopy) {
+			rc.log.Warn("%s cambió durante la copia; se vuelve a copiar la próxima vez", e.Real)
+			err = nil
+		}
 		if err != nil {
-			failed++
+			undo()
 			if !errors.Is(err, context.Canceled) {
 				rc.fail("%s: %v", e.Real, err)
 			}
-			if p, ok := prev[r]; ok {
-				next[r] = p
-			}
+			keepPrev()
 			continue
 		}
 		rc.log.Detail("Subido %s", r)
@@ -321,7 +359,15 @@ func runSync(rc *RunCtx, rec *BackupRecord, filter *Filter) (*BackupRecord, erro
 		next[r] = SyncStamp{A: sideOf(e), B: nb}
 	}
 	for _, r := range autoDeletes {
-		rc.keepRestorePoint(LocalFS{}, root, rc.restoreTS, joinRel(inRoot, r), filepath.Join(b, filepath.FromSlash(r)))
+		if rc.ctx.Err() != nil {
+			next[r] = prev[r]
+			continue
+		}
+		if _, err := rc.keepRestorePoint(LocalFS{}, root, rc.restoreTS, joinRel(inRoot, r), filepath.Join(b, filepath.FromSlash(r))); err != nil {
+			rc.log.Warn("%s: %v", r, err)
+			next[r] = prev[r]
+			continue
+		}
 		rc.log.Detail("Quitado del destino (el DAW lo borró del origen): %s", r)
 	}
 	rc.pruneRestorePoints(LocalFS{}, root)
@@ -343,7 +389,7 @@ func runSync(rc *RunCtx, rec *BackupRecord, filter *Filter) (*BackupRecord, erro
 		rc.engine.ClearAsks(task.ID, "sincronizar")
 	}
 	if len(pending) > 0 {
-		rc.log.Warn("%d %s del destino %s esperando tu respuesta (Tareas → %s → Revisar)", len(pending), plural(len(pending), "cambio", "cambios"), map[bool]string{true: "están", false: "está"}[len(pending) != 1], task.Name)
+		rc.log.Warn("%d %s %s esperando tu respuesta (Tareas → %s → Revisar)", len(pending), plural(len(pending), "cambio", "cambios"), map[bool]string{true: "están", false: "está"}[len(pending) != 1], task.Name)
 		if askNow && rc.engine != nil {
 			rc.engine.AddAsk(ConnectAsk{TaskID: task.ID, Task: task.Name, Kind: "sincronizar", Drive: b, Count: len(pending)})
 		}
@@ -410,21 +456,22 @@ func applySync(ctx context.Context, prog *Progress, store *Store, task Task, set
 	rc.restoreTS = snapName(time.Now())
 	prog.SetTotals(len(actions), 0)
 	done := map[string]bool{}
-	stat := func(p string) SyncSide {
-		fi, err := os.Stat(p)
-		if err != nil || fi.IsDir() {
-			return SyncSide{}
-		}
-		return SyncSide{Has: true, Size: fi.Size(), Mod: fi.ModTime().Unix()}
-	}
-	copyOver := func(from, to string, keep func()) error {
+	stat := statSide
+	copyOver := func(from, to string, keep func() (func(), error)) error {
 		info, err := os.Stat(from)
 		if err != nil {
 			return err
 		}
-		keep()
-		return rc.copier.CopyFile(LocalFS{}, from, to, info, false)
+		undo, err := keep()
+		if err != nil {
+			return err
+		}
+		if err = rc.copier.CopyFile(LocalFS{}, from, to, info, false); err != nil {
+			undo()
+		}
+		return err
 	}
+	noKeep := func() (func(), error) { return func() {}, nil }
 	errs := 0
 	for _, ac := range actions {
 		if ctx.Err() != nil {
@@ -442,34 +489,40 @@ func applySync(ctx context.Context, prog *Progress, store *Store, task Task, set
 			continue
 		}
 		prog.SetCurrent(it.Rel)
-		keepA := func() { keepOriginPoint(rc, root, pa, it.Rel) }
-		keepB := func() { rc.keepRestorePoint(LocalFS{}, root, rc.restoreTS, joinRel(inRoot, it.Rel), pb) }
+		keepA := func() (func(), error) { return func() {}, keepOriginPoint(rc, root, pa, it.Rel) }
+		keepB := func() (func(), error) {
+			return rc.keepRestorePoint(LocalFS{}, root, rc.restoreTS, joinRel(inRoot, it.Rel), pb)
+		}
 		var err error
 		switch ac.Action {
 		case "origen": // queda lo del origen en los dos lados
 			if it.A.Has {
 				err = copyOver(pa, pb, keepB)
 			} else {
-				keepB() // se borró en el origen: se borra del destino (queda en los puntos de restauración)
+				_, err = keepB() // se borró en el origen: se borra del destino (queda en los puntos de restauración)
 			}
 		case "destino": // queda lo del destino en los dos lados
 			if it.B.Has {
 				err = copyOver(pb, pa, keepA)
 			} else {
-				keepA()
-				err = os.Remove(pa)
-				if os.IsNotExist(err) {
-					err = nil
+				if _, err = keepA(); err == nil {
+					if err = os.Remove(pa); os.IsNotExist(err) {
+						err = nil
+					}
 				}
 			}
 		case "ambos": // conflicto: la versión del destino queda con otro nombre en los dos lados
 			if it.A.Has && it.B.Has {
 				alt := altName(it.Rel, time.Unix(it.B.Mod, 0))
+				for n := 2; n < 100 && (stat(filepath.Join(a, filepath.FromSlash(alt))).Has || stat(filepath.Join(b, filepath.FromSlash(alt))).Has); n++ {
+					ext := filepath.Ext(alt) // ya hay uno con ese nombre: no se pisa
+					alt = strings.TrimSuffix(strings.TrimSuffix(alt, ext), fmt.Sprintf(" %d", n-1)) + fmt.Sprintf(" %d", n) + ext
+				}
 				pa2 := filepath.Join(a, filepath.FromSlash(alt))
 				pb2 := filepath.Join(b, filepath.FromSlash(alt))
-				if err = copyOver(pb, pa2, func() {}); err == nil {
+				if err = copyOver(pb, pa2, noKeep); err == nil {
 					if err = os.Rename(pb, pb2); err == nil {
-						err = copyOver(pa, pb, func() {})
+						err = copyOver(pa, pb, noKeep)
 					}
 				}
 				if err == nil {
@@ -519,15 +572,44 @@ func applySync(ctx context.Context, prog *Progress, store *Store, task Task, set
 
 // keepOriginPoint copia un archivo del origen a los puntos de restauración del
 // destino (en "<fecha>/Origen/…") antes de reemplazarlo o borrarlo.
-func keepOriginPoint(rc *RunCtx, root, path, rel string) {
+func keepOriginPoint(rc *RunCtx, root, path, rel string) error {
 	info, err := os.Stat(path)
 	if err != nil || info.IsDir() {
-		return
+		return nil
 	}
 	dst := filepath.Join(root, restorePointsDir, rc.restoreTS, syncOriginDir, filepath.FromSlash(rel))
 	if err := rc.copier.CopyFile(LocalFS{}, path, dst, info, false); err != nil {
-		rc.log.Warn("No se pudo guardar el punto de restauración de %s: %v", rel, err)
+		return fmt.Errorf("no se tocó, porque no se pudo guardar su versión anterior: %w", err)
 	}
+	return nil
+}
+
+func statSide(p string) SyncSide {
+	fi, err := os.Stat(p)
+	if err != nil || fi.IsDir() {
+		return SyncSide{}
+	}
+	return SyncSide{Has: true, Size: fi.Size(), Mod: fi.ModTime().Unix()}
+}
+
+// matchCase: en Windows y Mac, si sólo cambiaron las mayúsculas del nombre, es
+// el mismo archivo: se usa el nombre que tiene en el origen.
+func matchCase[V any](ea map[string]*Entry, m map[string]V) map[string]V {
+	if !foldRel || m == nil {
+		return m
+	}
+	names := make(map[string]string, len(ea))
+	for r := range ea {
+		names[relKey(r)] = r
+	}
+	out := make(map[string]V, len(m))
+	for r, v := range m {
+		if n, ok := names[relKey(r)]; ok {
+			r = n
+		}
+		out[r] = v
+	}
+	return out
 }
 
 // altName: "Audio/tema.cpr" → "Audio/tema (destino 14-12 10.30).cpr"

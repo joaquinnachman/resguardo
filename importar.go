@@ -541,7 +541,7 @@ func convertCobian11(l kvList) ImportedTask {
 			if len(desc) > 0 {
 				msg += ": " + strings.Join(desc, " · ")
 			}
-			warn(msg + ".")
+			warn("%s.", msg)
 		}
 	}
 	t.CancelIfPreFails = l.flag(true, "Abort if pre-event fails")
