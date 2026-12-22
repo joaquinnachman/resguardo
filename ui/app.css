@@ -351,3 +351,5 @@ label.check span small { display: block; color: var(--muted); font-size: 12.5px;
 .items.full .it .txt { white-space: normal; overflow-wrap: anywhere; overflow: visible; }
 .list-tools { display: flex; gap: 8px; align-items: center; margin: 6px 0; flex-wrap: wrap; }
 .list-tools input { flex: 1; min-width: 180px; }
+.sync-sides { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 3px; font-size: 12px; color: var(--muted); }
+.sync-side { display: inline-flex; align-items: center; gap: 6px; }

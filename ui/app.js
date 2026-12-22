@@ -1132,17 +1132,25 @@ async function openSyncReview(t) {
   try { r = await api("sync/pending", { id: t.id }); } catch (e) { toast(e.message, true); return; }
   if (!r.items.length) { toast("No hay cambios para revisar en " + t.name); return; }
   const choice = {};
+  const shortPath = (p) => { const parts = String(p).split(/[\\/]+/).filter(Boolean); return parts.length > 2 ? parts[0] + "\\…\\" + parts[parts.length - 1] : String(p); };
+  const lblA = "Origen (" + shortPath(r.origen) + ")", lblB = "Destino (" + shortPath(r.destino) + ")";
   const groups = SYNC_GROUPS.map(([kind, title, opts]) => {
     const items = r.items.filter((it) => it.kind === kind);
     if (!items.length) return null;
     const options = opts();
-    items.forEach((it) => (choice[it.rel] = options[0][0]));
+    items.forEach((it) => (choice[it.rel] = (kind === "bajar" && it.a.h && it.b.h && it.a.m > it.b.m + 2) ? "origen" : options[0][0]));
     const sel = (value, onchange) => h("select", { onchange: (e) => onchange(e.target.value) }, options.map(([v, l]) => h("option", { value: v, selected: v === value }, l)));
+    const side = (label, x, newer) => x.h
+      ? h("span", { class: "sync-side" }, label + ": " + fmtDate(new Date(x.m * 1000).toISOString()) + " · " + fmtBytes(x.s), newer ? h("span", { class: "tag green" }, "más nuevo") : null)
+      : h("span", { class: "sync-side faint" }, label + ": no está");
     const row = (it) => {
       const s = sel(choice[it.rel], (v) => (choice[it.rel] = v));
       it._sel = s;
-      const size = it.b.h && it.a.h ? fmtBytes(it.a.s) + " / " + fmtBytes(it.b.s) : fmtBytes(it.a.h ? it.a.s : it.b.s);
-      return h("div", { class: "it" }, h("span", { class: "txt" }, it.rel), h("span", { class: "faint small" }, size), s);
+      const both = it.a.h && it.b.h;
+      return h("div", { class: "it" },
+        h("span", { class: "txt" }, it.rel,
+          h("span", { class: "sync-sides" }, side(lblA, it.a, both && it.a.m > it.b.m + 2), side(lblB, it.b, both && it.b.m > it.a.m + 2))),
+        s);
     };
     const all = sel(options[0][0], (v) => { items.forEach((it) => { choice[it.rel] = v; if (it._sel) it._sel.value = v; }); });
     return h("div", { class: "block" },

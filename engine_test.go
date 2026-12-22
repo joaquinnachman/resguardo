@@ -1126,3 +1126,57 @@ func TestWaitsForMissingDrive(t *testing.T) {
 		t.Fatalf("cola: %+v", q)
 	}
 }
+
+func TestTwoWaySyncSmarter(t *testing.T) {
+	store, log, e, root := testEnv(t)
+	base := time.Now().Add(-5 * time.Hour)
+	A := filepath.Join(root, "E")
+	D := filepath.Join(root, "Drive")
+	B := filepath.Join(D, "E")
+	writeFile(t, filepath.Join(A, "Tema", "NN.cpr"), []byte("version 1"), base)
+	writeFile(t, filepath.Join(B, "Tema", "NN.cpr"), []byte("version 1"), base)
+	writeFile(t, filepath.Join(A, "Tema", "Auto Saves", "NN-01.bak"), []byte("bak"), base)
+	writeFile(t, filepath.Join(B, "Tema", "Auto Saves", "NN-01.bak"), []byte("bak"), base)
+	task := NewTask()
+	task.Name = "Sync"
+	simplifyTask(&task)
+	task.TwoWay = true
+	task.Sources = []Location{{Path: A}}
+	task.Destinations = []Location{{Path: D}}
+	store.PutTask(task)
+	run(t, e, task.ID, false, "") // primera: todo igual
+	if n := len(store.State(task.ID).SyncPending); n != 0 {
+		t.Fatalf("primera: %d pendientes", n)
+	}
+
+	// 1) Guardo el .cpr en el estudio y se sube.
+	writeFile(t, filepath.Join(A, "Tema", "NN.cpr"), []byte("version 2 larga"), base.Add(time.Hour))
+	run(t, e, task.ID, false, "")
+	// 2) El Drive vuelve a la versión vieja (fecha vieja): no tiene que preguntar si la traigo.
+	writeFile(t, filepath.Join(B, "Tema", "NN.cpr"), []byte("version 1"), base)
+	// 3) El Drive le cambia la fecha a un archivo con el mismo contenido.
+	writeFile(t, filepath.Join(B, "Tema", "Auto Saves", "NN-01.bak"), []byte("bak"), time.Now())
+	run(t, e, task.ID, false, "")
+	if p := store.State(task.ID).SyncPending; len(p) != 0 {
+		t.Fatalf("no tenía que preguntar: %+v", p)
+	}
+	if string(treeOf(t, B)["Tema/NN.cpr"]) != "version 2 larga" {
+		t.Fatal("no volvió a subir la versión del origen")
+	}
+	// 4) Cubase borra un auto-guardado viejo: se quita del destino sin preguntar.
+	os.Remove(filepath.Join(A, "Tema", "Auto Saves", "NN-01.bak"))
+	run(t, e, task.ID, false, "")
+	if p := store.State(task.ID).SyncPending; len(p) != 0 {
+		t.Fatalf("auto-guardado: %+v", p)
+	}
+	if treeOf(t, B)["Tema/Auto Saves/NN-01.bak"] != nil {
+		t.Fatal("no quitó el auto-guardado del destino")
+	}
+	// 5) Trabajo de verdad en la notebook (más nuevo): se pregunta.
+	writeFile(t, filepath.Join(B, "Tema", "NN.cpr"), []byte("version notebook"), time.Now().Add(time.Minute))
+	run(t, e, task.ID, false, "")
+	if p := store.State(task.ID).SyncPending; len(p) != 1 || p[0].Kind != "bajar" {
+		dumpLog(t, log)
+		t.Fatalf("notebook: %+v", p)
+	}
+}

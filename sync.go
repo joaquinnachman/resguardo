@@ -1,11 +1,13 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha1"
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"sort"
@@ -192,7 +194,7 @@ func runSync(rc *RunCtx, rec *BackupRecord, filter *Filter) (*BackupRecord, erro
 
 	next := map[string]SyncStamp{}
 	var pending []SyncItem
-	var uploads []string
+	var uploads, autoDeletes []string
 	for _, r := range keys {
 		sa, sb := sideOf(ea[r]), sideOf(eb[r])
 		p, known := prev[r]
@@ -206,6 +208,26 @@ func runSync(rc *RunCtx, rec *BackupRecord, filter *Filter) (*BackupRecord, erro
 		}
 		chA := !known || !sameSide(sa, p.A)
 		chB := !known || !sameSide(sb, p.B)
+		// Mismo contenido de los dos lados (por ejemplo, Google Drive le cambió la
+		// fecha al archivo después de subirlo): ya está sincronizado.
+		if sa.Has && sb.Has && sa.Size == sb.Size && sameContent(ea[r].Abs, eb[r].Abs) {
+			next[r] = SyncStamp{A: sa, B: sb}
+			continue
+		}
+		// El destino quedó con una versión VIEJA (más vieja que la del origen y no
+		// tocada después de la última sincronización): no es trabajo hecho en el
+		// destino, así que se vuelve a subir la del origen sin preguntar.
+		if known && chB && sa.Has && sb.Has && staleDest(sa, sb, p) {
+			uploads = append(uploads, r)
+			continue
+		}
+		// Archivos que el DAW crea y borra solo (auto-guardados, copias .bak): si se
+		// borraron del origen y en el destino no se tocaron, se quitan del destino
+		// sin preguntar (quedan en los puntos de restauración).
+		if known && chA && !chB && !sa.Has && sb.Has && dawAutoFile(r) {
+			autoDeletes = append(autoDeletes, r)
+			continue
+		}
 		switch {
 		case first:
 			switch {
@@ -297,6 +319,10 @@ func runSync(rc *RunCtx, rec *BackupRecord, filter *Filter) (*BackupRecord, erro
 			nb = SyncSide{Has: true, Size: fi.Size(), Mod: fi.ModTime().Unix()}
 		}
 		next[r] = SyncStamp{A: sideOf(e), B: nb}
+	}
+	for _, r := range autoDeletes {
+		rc.keepRestorePoint(LocalFS{}, root, rc.restoreTS, joinRel(inRoot, r), filepath.Join(b, filepath.FromSlash(r)))
+		rc.log.Detail("Quitado del destino (el DAW lo borró del origen): %s", r)
 	}
 	rc.pruneRestorePoints(LocalFS{}, root)
 
@@ -518,6 +544,64 @@ func syncIsFirst(items []SyncItem) bool {
 		if it.Kind == "subir" {
 			return true
 		}
+	}
+	return false
+}
+
+// staleDest: el archivo del destino cambió desde la última sincronización pero
+// es más viejo que el del origen y no es posterior a esa sincronización (un
+// programa de la nube que volvió a una versión anterior, por ejemplo).
+func staleDest(sa, sb SyncSide, p SyncStamp) bool {
+	last := p.A.Mod
+	if p.B.Mod > last {
+		last = p.B.Mod
+	}
+	return sb.Mod < sa.Mod-2 && sb.Mod <= last+2
+}
+
+// sameContent compara dos archivos chicos byte a byte (los grandes no, para no
+// bajar de la nube archivos que no están en la computadora).
+func sameContent(a, b string) bool {
+	fa, err := os.Open(a)
+	if err != nil {
+		return false
+	}
+	defer fa.Close()
+	ia, err := fa.Stat()
+	if err != nil || ia.Size() > 64<<20 {
+		return false
+	}
+	fb, err := os.Open(b)
+	if err != nil {
+		return false
+	}
+	defer fb.Close()
+	ba, bb := make([]byte, 256<<10), make([]byte, 256<<10)
+	for {
+		na, ea := io.ReadFull(fa, ba)
+		nb, eb := io.ReadFull(fb, bb)
+		if na != nb || !bytes.Equal(ba[:na], bb[:nb]) {
+			return false
+		}
+		if ea != nil || eb != nil {
+			return (ea == io.EOF || ea == io.ErrUnexpectedEOF) && (eb == io.EOF || eb == io.ErrUnexpectedEOF)
+		}
+	}
+}
+
+// dawAutoFile: auto-guardados y copias de seguridad que los DAW crean y rotan solos.
+func dawAutoFile(rel string) bool {
+	l := strings.ToLower(rel)
+	base := filepath.Base(l)
+	switch {
+	case strings.HasSuffix(base, ".bak"), strings.HasSuffix(base, ".csh"), strings.HasSuffix(base, ".peak"), strings.HasSuffix(base, ".asd"):
+		return true
+	case strings.Contains(l, "/auto saves/"), strings.HasPrefix(l, "auto saves/"): // Cubase
+		return true
+	case strings.Contains(l, "/backup/") && strings.HasSuffix(base, ".als"): // Ableton
+		return true
+	case strings.Contains(l, "session file backups/"): // Pro Tools
+		return true
 	}
 	return false
 }
