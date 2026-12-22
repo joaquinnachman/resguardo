@@ -21,7 +21,8 @@ type Job struct {
 	Reason   string    `json:"reason"`
 	Queued   time.Time `json:"queued"`
 	Priority int       `json:"priority"`
-	Kind     string    `json:"kind"` // tarea | restaurar
+	Kind     string    `json:"kind"`               // tarea | restaurar
+	Approved bool      `json:"approved,omitempty"` // confirmó los cambios en la vista previa
 	run      func(ctx context.Context, prog *Progress) error
 }
 
@@ -114,6 +115,11 @@ func (e *Engine) Stop() {
 // ---------- cola ----------
 
 func (e *Engine) Enqueue(taskID string, force bool, project, reason string) bool {
+	return e.enqueue(taskID, force, false, project, reason)
+}
+
+// enqueue con approved: la persona vio la vista previa y confirmó los cambios.
+func (e *Engine) enqueue(taskID string, force, approved bool, project, reason string) bool {
 	t, ok := e.store.GetTask(taskID)
 	if !ok {
 		return false
@@ -126,12 +132,15 @@ func (e *Engine) Enqueue(taskID string, force bool, project, reason string) bool
 				if force {
 					j.Force = true
 				}
+				if approved {
+					j.Approved = true
+				}
 				e.mu.Unlock()
 				return false
 			}
 		}
 	}
-	j := &Job{ID: newID(), TaskID: taskID, TaskName: t.Name, Force: force, Project: project, Reason: reason,
+	j := &Job{ID: newID(), TaskID: taskID, TaskName: t.Name, Force: force, Approved: approved, Project: project, Reason: reason,
 		Queued: time.Now(), Priority: t.Priority, Kind: "tarea"}
 	e.queue = append(e.queue, j)
 	sort.SliceStable(e.queue, func(a, b int) bool { return e.queue[a].Priority > e.queue[b].Priority })
@@ -372,6 +381,7 @@ func (e *Engine) execute(j *Job) {
 	rc := &RunCtx{ctx: ctx, store: e.store, log: e.log, prog: prog, task: task, settings: s, reason: j.Reason, force: j.Force, project: j.Project}
 	rc.copier = &Copier{ctx: ctx, paused: &e.paused, limit: e.limitSpeed, prog: prog, settings: s, log: e.log}
 	rc.engine = e
+	rc.approved = j.Approved
 
 	var rec *BackupRecord
 	err := runImpersonated(task.RunAs, e.log, func() error {
@@ -405,6 +415,9 @@ func (e *Engine) execute(j *Job) {
 		}
 		return rerr
 	})
+	if ctx.Err() == nil && (len(rc.alerts) > 0 || (err == nil && j.Project == "")) {
+		e.saveAlerts(task, rc.alerts, j.Reason)
+	}
 	dur := time.Since(prog.Started).Round(time.Second)
 	result := "ok"
 	switch {

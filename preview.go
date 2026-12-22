@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"sort"
 	"strings"
-	"time"
 )
 
 // Vista previa de una copia: qué se copiaría (y qué quitaría el espejo) en
@@ -26,6 +25,12 @@ type PreviewDest struct {
 	Items   []PreviewItem `json:"items"`
 	More    int           `json:"more"`
 	Error   string        `json:"error,omitempty"`
+	Total   int           `json:"total"`             // cuántos hay hoy en el destino
+	Guard   bool          `json:"guard,omitempty"`   // cambio raro: hay que confirmarlo
+	Free    int64         `json:"free,omitempty"`    // espacio libre
+	NoFit   int           `json:"noFit,omitempty"`   // archivos que no entran
+	Missing int64         `json:"missing,omitempty"` // bytes que faltan
+	Cloud   bool          `json:"cloud,omitempty"`   // unidad de nube: el espacio libre no es confiable
 }
 
 type TaskPreview struct {
@@ -76,32 +81,24 @@ func PreviewTask(ctx context.Context, st *Store, task Task, settings Settings, l
 		return out, err
 	}
 	files := map[string]Entry{}
+	var list []Entry
 	tops := map[string]bool{}
-	topReal := map[string]string{}
-	srcRoot := ""
+	rc.filter, rc.topReal = filter, map[string]string{}
 	if isContentsOnly(task) && len(srcPaths) == 1 {
-		srcRoot = srcPaths[0]
+		rc.srcRoot = srcPaths[0]
 	}
 	for _, e := range entries {
 		if !strings.Contains(e.Rel, "/") {
 			tops[e.Rel] = e.Dir
-			topReal[e.Rel] = e.Real
+			rc.topReal[e.Rel] = e.Real
 		}
 		if !e.Dir {
 			files[e.Rel] = e
+			list = append(list, e)
 		}
 	}
-	folded, foldedTops := foldKeys(files), foldKeys(tops)
 	out.Files = len(files)
-	rels := make([]string, 0, len(files))
-	for r := range files {
-		rels = append(rels, r)
-	}
-	sort.Strings(rels)
-	suffix := ""
-	if task.Encrypt && task.Password != "" {
-		suffix = ".rsg"
-	}
+	sort.Slice(list, func(i, j int) bool { return list[i].Rel < list[j].Rel })
 	for di, dest := range task.Destinations {
 		pd := PreviewDest{Dest: describeLocation(dest), Items: []PreviewItem{}}
 		add := func(it PreviewItem) {
@@ -124,71 +121,15 @@ func PreviewTask(ctx context.Context, st *Store, task Task, settings Settings, l
 		}
 		base = expandTokens(base, &task)
 		_, root, _ := rc.destLayout(fsys, base, TypeFull, "")
-		for _, r := range rels {
-			if ctx.Err() != nil {
-				break
-			}
-			e := files[r]
-			st, err := fsys.Stat(fsys.Join(root, r) + suffix)
-			switch {
-			case err != nil:
-				pd.New++
-				pd.Bytes += e.Size
-				add(PreviewItem{Rel: r, Size: e.Size, Kind: "nuevo"})
-			case suffix == "" && (st.Size() != e.Size || absDur(st.ModTime().Sub(e.MTime)) > 2*time.Second):
-				pd.Changed++
-				pd.Bytes += e.Size
-				add(PreviewItem{Rel: r, Size: e.Size, Kind: "modificado"})
-			}
-		}
-		if task.Mirror {
-			// lo que el espejo quitaría: archivos dentro de las carpetas del origen que ya no están
-			var walk func(dir, rel string)
-			walk = func(dir, rel string) {
-				ents, err := fsys.ReadDir(dir)
-				if err != nil {
-					return
-				}
-				for _, de := range ents {
-					n := de.Name()
-					if n == "." || n == ".." {
-						continue
-					}
-					r := rel + "/" + n
-					if underAny(r, rc.unreadable) {
-						continue
-					}
-					if mirrorFilteredOut(filter, srcRoot, topReal, r, de) {
-						continue // excluido por los filtros: el espejo no lo toca
-					}
-					if de.IsDir() {
-						walk(fsys.Join(dir, n), r)
-						continue
-					}
-					if _, ok := folded[strings.TrimSuffix(relKey(r), suffix)]; !ok {
-						pd.Removed++
-						add(PreviewItem{Rel: r, Size: de.Size(), Kind: "quitar"})
-					}
-				}
-			}
-			for t, isDir := range tops {
-				if isDir {
-					walk(fsys.Join(root, t), t)
-				}
-			}
-			// Con "sólo lo de adentro": lo que Resguardo había copiado al primer
-			// nivel y ya no está en el origen.
-			if isContentsOnly(task) && rc.sourceReadable() {
-				managed := rc.managedTops(di)
-				if ents, err := fsys.ReadDir(root); err == nil {
-					for _, de := range ents {
-						n := de.Name()
-						if _, ok := foldedTops[relKey(n)]; ok || isReservedTop(n) || underAny(n, rc.unreadable) || !managed[strings.ToLower(n)] {
-							continue
-						}
-						pd.Removed++
-						add(PreviewItem{Rel: n, Size: de.Size(), Kind: "quitar"})
-					}
+		if plan, perr := rc.planDest(fsys, root, di, list, files, tops, add); perr == nil {
+			pd.New, pd.Changed, pd.Removed, pd.Bytes, pd.Total = plan.New, plan.Changed, plan.Removed, plan.Bytes, plan.existing()
+			pd.Guard = suspicious(settings, plan.touched(), plan.existing())
+			if fsys.Kind() == "local" {
+				if free, ok := freeAt(root); ok {
+					pd.Free = free
+					skip, missing := fitItems(plan.Need, free, task.RestorePoints)
+					pd.NoFit, pd.Missing = len(skip), missing
+					pd.Cloud = len(skip) > 0 && isCloudPath(root)
 				}
 			}
 		}

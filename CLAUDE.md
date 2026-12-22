@@ -74,4 +74,11 @@ Actualización automática 1.3.5 → 1.3.6 probada bajo Wine antes de publicar, 
 
 ## Pendiente para la próxima versión (no publicar hasta que Joaquín lo pida)
 
+Hecho el 22/12/2026, sin publicar (`guard.go`, pruebas en `guard_test.go`; probado con Playwright y bajo Wine con un disco chico):
+
+1. Freno ante cambios raros (`changeGuard`, `changeGuardFiles` = 1000; Opciones → Avanzado): si en un destino hay que quitar o reemplazar 1000 archivos o más, o el 30 % de lo que hay (desde 50), no se toca nada y se pregunta (aviso `frenada`, abre la ventana; no repite antes de 12 h salvo corrida manual). También en la sincronización (reemplazos y borrados que hace sola). Sigue sólo con `approved` en la ruta `run`, que la ventana manda después de mostrar la vista previa y, si es un cambio raro, el doble aviso. "Ejecutar todas" no aprueba. Lo nuevo no cuenta. No cubre: destinos FTP/SFTP, copias con fecha o comprimidas (no pisan nada) ni Proyectos de DAW (guardan versiones).
+2. Espacio libre (`checkSpace`, `fitItems`): si no entra todo, avisa (aviso `espacio`), copia primero lo más nuevo y el espejo no quita nada esa vez. Deja 100 MB libres. Las copias con fecha y cada proyecto de DAW se hacen enteros o no se hacen (`spaceForAll`). En unidades de nube (`isCloudPath`) sólo avisa, porque el espacio que informan no es confiable. No cubre FTP/SFTP ni ZIP/7z.
+
+La vista previa y la copia usan la misma comparación (`planDest`); una carpeta de primer nivel que se quita ahora cuenta y lista todos sus archivos. Los avisos quedan en `TaskState.Alerts`. Falta sumar a `HISTORIA` al publicar.
+
 Ideas sin pedir: cifrar las contraseñas guardadas (FTP, correo, cifrado; en Windows, DPAPI).

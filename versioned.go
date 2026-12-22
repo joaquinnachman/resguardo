@@ -357,6 +357,9 @@ func (rc *RunCtx) snapshotProject(p Project, files map[string]projFile, external
 		rc.log.Detail("%s: sin cambios en %s", p.Name, describeLocation(dest))
 		return snapResult{}, false, nil
 	}
+	if err := rc.spaceForAll(fsys, actual, describeLocation(dest), changedBytes); err != nil {
+		return snapResult{}, true, err
+	}
 	sort.Strings(changed)
 	sort.Strings(removed)
 	now := time.Now()

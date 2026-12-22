@@ -684,3 +684,16 @@ func volumeSerial(root string) string {
 	}
 	return fmt.Sprintf("%08X", serial)
 }
+
+// freeSpace: bytes disponibles para el usuario en el disco de p.
+func freeSpace(p string) (int64, bool) {
+	u, err := windows.UTF16PtrFromString(p)
+	if err != nil {
+		return 0, false
+	}
+	var free uint64
+	if windows.GetDiskFreeSpaceEx(u, &free, nil, nil) != nil {
+		return 0, false
+	}
+	return int64(min(free, 1<<62)), true
+}

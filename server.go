@@ -237,6 +237,8 @@ type TaskView struct {
 	SyncPending int `json:"syncPending"`
 	// Waiting: discos que faltan y que la tarea está esperando.
 	Waiting []string `json:"waiting,omitempty"`
+	// Alerts: se frenó por cambios raros o no entró todo (sin la lista de archivos).
+	Alerts []TaskAlert `json:"alerts,omitempty"`
 }
 
 func (s *Server) taskViews() []TaskView {
@@ -245,6 +247,10 @@ func (s *Server) taskViews() []TaskView {
 	for _, t := range s.store.GetTasks() {
 		ts := s.store.State(t.ID)
 		v := TaskView{Task: t, NextRun: ts.NextRun, LastRun: ts.LastRun, SyncPending: len(ts.SyncPending), Waiting: s.engine.Waiting(t.ID)}
+		for _, a := range s.store.Alerts(t.ID) {
+			a.Items = nil
+			v.Alerts = append(v.Alerts, a)
+		}
 		h := s.store.History(t.ID)
 		v.Backups = len(h)
 		if len(h) > 0 {
@@ -567,6 +573,12 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request) {
 		_ = readBody(r, &b)
 		s.engine.AskDone(b.ID)
 		writeJSON(w, map[string]bool{"ok": true})
+	case "alerts": // con la lista entera de archivos (sincronización)
+		var b struct {
+			ID string `json:"id"`
+		}
+		_ = readBody(r, &b)
+		writeJSON(w, map[string]any{"alerts": s.store.Alerts(b.ID)})
 	case "preview":
 		var b struct {
 			ID string `json:"id"`
@@ -592,6 +604,8 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request) {
 			Group   *string  `json:"group"`
 			Force   bool     `json:"force"`
 			Project string   `json:"project"`
+			// Approved: vio la lista de cambios y confirmó (sólo para las tareas de IDs).
+			Approved bool `json:"approved"`
 		}
 		_ = readBody(r, &b)
 		n := 0
@@ -600,12 +614,14 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request) {
 			if b.Group != nil && t.Group == *b.Group && t.Enabled {
 				sel = true
 			}
+			approved := false
 			for _, id := range b.IDs {
 				if id == t.ID {
 					sel = true
+					approved = b.Approved
 				}
 			}
-			if sel && s.engine.Enqueue(t.ID, b.Force, b.Project, "manual") {
+			if sel && s.engine.enqueue(t.ID, b.Force, approved, b.Project, "manual") {
 				n++
 			}
 		}

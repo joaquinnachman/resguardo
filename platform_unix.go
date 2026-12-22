@@ -293,3 +293,12 @@ func openExternal(url string) error {
 
 // volumeSerial: en Mac y Linux no se usa (la carpeta de /Volumes ya lleva el nombre del disco).
 func volumeSerial(root string) string { return "" }
+
+// freeSpace: bytes disponibles para el usuario en el disco de p.
+func freeSpace(p string) (int64, bool) {
+	var st syscall.Statfs_t
+	if syscall.Statfs(p, &st) != nil {
+		return 0, false
+	}
+	return int64(uint64(st.Bavail) * uint64(st.Bsize)), true
+}

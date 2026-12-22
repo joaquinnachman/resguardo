@@ -221,6 +221,21 @@ func (rc *RunCtx) copyLooseFiles(sources []string, projects []Project, filter *F
 			todo = append(todo, e)
 			bytes += e.Size
 		}
+		need := make([]planItem, 0, len(todo))
+		for _, e := range todo {
+			need = append(need, planItem{Rel: e.Rel, Size: e.Size, MTime: e.MTime})
+		}
+		if skip := rc.checkSpace(fsys, base, describeLocation(d), need, false); len(skip) > 0 {
+			kept := todo[:0]
+			for _, e := range todo {
+				if skip[e.Rel] {
+					bytes -= e.Size
+				} else {
+					kept = append(kept, e)
+				}
+			}
+			todo = kept
+		}
 		rc.prog.AddTotals(len(todo), bytes)
 		copied := 0
 		for _, e := range todo {

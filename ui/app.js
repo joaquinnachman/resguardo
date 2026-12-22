@@ -454,6 +454,8 @@ function renderStatus() {
     if (wait.length) { led = "dirty"; msg = wait.length === 1 ? wait[0].name + " espera " + wait[0].waiting.join(" y ") : wait.length + " tareas esperan un disco"; }
     if (pend.length) { led = "dirty"; msg = pend.length === 1 ? pend[0].name + ": " + changes(pend[0].syncPending) + " para revisar" : pend.length + " tareas con cambios para revisar"; }
     if (st.lastResult === "errores") { led = "error"; msg = "El último respaldo tuvo errores"; }
+    const al = (S.data.tasks || []).filter((t) => t.enabled && (t.alerts || []).length);
+    if (al.length) { led = "error"; msg = al.length === 1 ? al[0].name + ": " + alertShort(al[0]) : al.length + " tareas necesitan que las mires"; }
     if ((st.queue || []).length) { led = "work"; msg = st.queue.length + " en cola" + (st.paused ? " (en pausa)" : ""); }
     const next = nextScheduled();
     bar.replaceChildren(
@@ -591,9 +593,12 @@ function novedades(ver) {
 // ---------------------------------------------------------------------------
 // Lista de tareas
 // ---------------------------------------------------------------------------
+const alertShort = (t) => (t.alerts.some((a) => a.kind === "frenada") ? "se frenó, revisala" : "falta espacio");
+
 function taskLed(t) {
   if (t.running) return "work";
   if (!t.enabled) return "off";
+  if ((t.alerts || []).length) return "error";
   if (t.queued || (t.waiting || []).length || (t.twoWay && t.syncPending)) return "dirty";
   if (t.last && (t.last.status === "errores" || t.last.status === "fallido")) return "error";
   if (t.last) return "ok";
@@ -605,7 +610,7 @@ function renderRail() {
   const rail = $("#rail");
   if (!rail) return;
   const tasks = S.data.tasks || [];
-  const sig = JSON.stringify(tasks.map((t) => [t.id, t.name, t.enabled, t.group, taskLed(t), t.nextRun, t.type, t.waiting, t.syncPending, t.queued])) + S.sel + S.data.lists.length;
+  const sig = JSON.stringify(tasks.map((t) => [t.id, t.name, t.enabled, t.group, taskLed(t), t.nextRun, t.type, t.waiting, t.syncPending, t.alerts, t.queued])) + S.sel + S.data.lists.length;
   if (sig === railSig && rail.childElementCount) return;
   railSig = sig;
   const groups = {};
@@ -617,7 +622,7 @@ function renderRail() {
       h("button", { class: "btn small ghost", title: "Ejecutar todas las tareas del grupo", onclick: () => attempt(() => api("run", { group: g }), "En la cola: grupo " + g) }, icon("play"), "Grupo")));
     for (const t of groups[g]) {
       const sub = t.type === "proyectos" ? "Proyectos" : t.twoWay ? "Sincronización" : TYPE_NAMES[t.type];
-      const when = !t.enabled ? "desactivada" : (t.waiting || []).length ? "espera " + t.waiting.join(" y ") : t.twoWay && t.syncPending ? changes(t.syncPending) + " para revisar" : !ZERO(t.nextRun) ? "próximo " + fmtDate(t.nextRun) : t.type === "proyectos" && (t.projects.triggerOnSave || t.projects.triggerOnClose) ? "al guardar / cerrar" : scheduleText(t).toLowerCase();
+      const when = !t.enabled ? "desactivada" : (t.alerts || []).length ? alertShort(t) : (t.waiting || []).length ? "espera " + t.waiting.join(" y ") : t.twoWay && t.syncPending ? changes(t.syncPending) + " para revisar" : !ZERO(t.nextRun) ? "próximo " + fmtDate(t.nextRun) : t.type === "proyectos" && (t.projects.triggerOnSave || t.projects.triggerOnClose) ? "al guardar / cerrar" : scheduleText(t).toLowerCase();
       list.append(h("button", {
         class: "task-item" + (t.enabled ? "" : " disabled"), role: "option", "aria-selected": t.id === S.sel ? "true" : "false",
         onclick: () => { S.sel = t.id; S.open = null; renderRail(); renderContent(); },
@@ -649,7 +654,7 @@ async function loadHistory(id, force) {
 }
 
 let contentSig = "";
-function taskSig(t) { return t ? JSON.stringify([t.id, t.waiting, t.syncPending, t.enabled]) : ""; }
+function taskSig(t) { return t ? JSON.stringify([t.id, t.waiting, t.syncPending, t.alerts, t.enabled]) : ""; }
 
 async function renderContent() {
   const c = $("#content");
@@ -682,6 +687,7 @@ async function renderContent() {
   const body = h("div", { id: "taskbody" });
   c.replaceChildren(h("div", { style: { maxWidth: "1200px" } }, head, body));
   contentSig = taskSig(t);
+  (t.alerts || []).forEach((a) => body.append(alertBox(t, a)));
   if ((t.waiting || []).length) {
     body.append(h("div", { class: "note-box" }, "Falta " + t.waiting.join(" y ") + ": puede ser un disco desconectado o Google Drive que todavía no arrancó. " +
       "La copia se hace sola apenas aparezca."));
@@ -943,7 +949,7 @@ async function renderHistory(t, body) {
         h("td", null, TYPE_NAMES[r.type] || r.type, r.encrypted ? h("span", { class: "tag", style: { marginLeft: "6px" } }, "cifrado") : null),
         h("td", { class: "r" }, r.files),
         h("td", { class: "r" }, fmtBytes(r.bytes)),
-        h("td", null, { ok: "Correcto", errores: r.errors + " errores", cancelado: "Cancelado", fallido: "Falló" }[r.status] || r.status),
+        h("td", null, { ok: "Correcto", errores: r.errors + (r.errors === 1 ? " error" : " errores"), cancelado: "Cancelado", fallido: "Falló" }[r.status] || r.status),
         h("td", null, r.parked ? h("span", { class: "tag", title: "No se borra" }, "Fijado") : null)));
       if (open) {
         const outs = (r.outputs || []).map((o) => h("div", { class: "it" }, h("span", { class: "txt", title: o.path }, o.path),
@@ -1045,7 +1051,8 @@ function longList(items, row, textOf, fileName) {
 }
 
 async function runWithPreview(t) {
-  const go = () => attempt(() => api("run", { ids: [t.id] }), "En la cola: " + t.name);
+  // approved: vio la lista de cambios; sin eso, un cambio raro se frena y se pregunta.
+  const go = (approved) => attempt(() => api("run", { ids: [t.id], approved: approved === true }), "En la cola: " + t.name);
   if (t.type !== "completo" && t.type !== "incremental" && t.type !== "diferencial") return go();
   const close = sheet({ title: "Vista previa: " + t.name, size: "md", body: h("p", { class: "muted" }, "Comparando el origen con el destino…") });
   let p;
@@ -1064,6 +1071,7 @@ async function runWithPreview(t) {
         h("p", { class: "muted small" },
           d.new + " " + (d.new === 1 ? "archivo nuevo" : "archivos nuevos") + " · " + d.changed + " " + (d.changed === 1 ? "modificado" : "modificados") +
           (t.mirror ? " · " + d.removed + " para quitar (espejo)" : "") + " · " + fmtBytes(d.bytes) + " para copiar"),
+        guardNote(d), spaceNote(d, t),
         d.items.length ? longList(d.items, (it) => h("div", { class: "it" },
           h("span", { class: "tag " + kindTag[it.kind][0] }, kindTag[it.kind][1]),
           h("span", { class: "txt" }, it.rel),
@@ -1073,7 +1081,63 @@ async function runWithPreview(t) {
     t.restorePoints && total ? h("p", { class: "muted small" }, "Lo que se reemplace o se quite queda guardado en los puntos de restauración.") : null);
   sheet({ title: "Vista previa: " + t.name, size: "lg", body,
     foot: [h("button", { class: "btn", onclick: () => $("#layer").replaceChildren() }, "Cancelar"),
-      h("button", { class: "btn primary", onclick: () => { $("#layer").replaceChildren(); go(); } }, total ? "Copiar ahora" : "Ejecutar igual")] });
+      h("button", { class: "btn primary", onclick: async () => {
+        const odd = (p.dests || []).filter((d) => d.guard);
+        if (odd.length && !(await confirmGuard(odd))) return;
+        $("#layer").replaceChildren(); go(true);
+      } }, total ? "Copiar ahora" : "Ejecutar igual")] });
+}
+
+// ----- Cambios raros y espacio libre -----
+const nFiles = (n) => n + (n === 1 ? " archivo" : " archivos");
+function guardParts(d) {
+  return [d.removed ? "quitar " + nFiles(d.removed) : "", d.changed ? "reemplazar " + nFiles(d.changed) : ""].filter(Boolean).join(" y ");
+}
+function guardNote(d) {
+  return d.guard ? h("div", { class: "note-box" }, h("b", null, "Son muchos cambios juntos. "),
+    "Se van a " + guardParts(d) + ", y hoy hay " + d.total + " en el destino. Mirá la lista: si no reconocés estos cambios, no copies y revisá el origen (una carpeta movida, un disco que falla o un virus).") : null;
+}
+function spaceNote(d, t) {
+  if (!d.noFit) return null;
+  return h("div", { class: "note-box" }, d.cloud
+    ? "Esta unidad de nube informa " + fmtBytes(d.free) + " libres y podría no entrar todo. Se intenta igual."
+    : [h("b", null, "No entra todo. "), "Quedan " + fmtBytes(d.free) + " libres y faltan " + fmtBytes(d.missing) + " (siempre se dejan 100 MB sin usar). Si copiás igual, va primero lo más nuevo y " + (d.noFit === 1 ? "queda" : "quedan") + " sin copiar " + nFiles(d.noFit) + "." + (t.mirror ? " El espejo no quita nada esta vez." : "")]);
+}
+function confirmGuard(dests) {
+  const line = (d) => h("p", null, h("b", null, d.dest), ": " + guardParts(d) + " (hoy hay " + d.total + ").");
+  return confirmSheet("Son muchos cambios juntos", h("div", null, dests.map(line)), "Copiar igual", true,
+    () => "Se van a " + dests.map((d) => guardParts(d) + " en " + d.dest).join("; ") + ". ¿Seguís?");
+}
+
+// La sincronización no tiene vista previa: el aviso trae la lista de archivos.
+async function openHeld(t) {
+  if (!t.twoWay) return runWithPreview(t);
+  let r;
+  try { r = await api("alerts", { id: t.id }); } catch (e) { toast(e.message, true); return; }
+  const a = (r.alerts || []).find((x) => x.kind === "frenada");
+  if (!a) { toast("No hay nada frenado en " + t.name); return; }
+  const d = { dest: a.dest, changed: a.changed || 0, removed: a.removed || 0, total: a.total || 0, guard: true };
+  const kind = (it) => (it.kind === "quitar" ? "se quita" : "modificado");
+  sheet({ title: "Se frenó: " + t.name, size: "lg",
+    body: h("div", null, h("h3", null, a.dest), guardNote(d),
+      longList(a.items || [], (it) => h("div", { class: "it" }, h("span", { class: "tag " + (it.kind === "quitar" ? "red" : "amber") }, kind(it)),
+        h("span", { class: "txt" }, it.rel), h("span", { class: "faint small" }, fmtBytes(it.size))),
+      (it) => kind(it) + "\t" + it.rel + "\t" + fmtBytes(it.size), "cambios " + t.name + ".txt"),
+      h("p", { class: "muted small" }, "Lo que se reemplace o se quite queda guardado en los puntos de restauración.")),
+    foot: [h("button", { class: "btn", onclick: () => $("#layer").replaceChildren() }, "Ahora no"),
+      h("button", { class: "btn primary", onclick: async () => {
+        if (!(await confirmGuard([d]))) return;
+        $("#layer").replaceChildren();
+        await attempt(() => api("run", { ids: [t.id], approved: true }), "En la cola: " + t.name);
+      } }, "Sincronizar igual")] });
+}
+
+function alertBox(t, a) {
+  if (a.kind === "frenada") {
+    return h("div", { class: "note-box row-note" }, h("span", null, h("b", null, "Se frenó antes de tocar nada en " + a.dest + ". "), a.text.charAt(0).toUpperCase() + a.text.slice(1) + "."),
+      h("button", { class: "btn small primary", onclick: () => openHeld(t) }, "Revisar"));
+  }
+  return h("div", { class: "note-box" }, h("b", null, "Falta espacio en " + a.dest + ": "), a.text + ". Liberá lugar o elegí otro destino; en la próxima copia se completa.");
 }
 
 async function openEditorNew(type) {
@@ -1254,6 +1318,14 @@ async function handleAsks(asks) {
     if (!t) return;
     if (a.kind === "comparar") { await runWithPreview(t); return; }
     if (a.kind === "sincronizar") { await openSyncReview(t); return; }
+    if (a.kind === "frenada") { S.sel = t.id; renderRail(); renderContent(); await openHeld(t); return; }
+    if (a.kind === "espacio") {
+      S.sel = t.id; renderRail(); renderContent();
+      const list = ((await api("alerts", { id: t.id })).alerts || []).filter((x) => x.kind === "espacio");
+      if (list.length) await stacked((done) => sheet({ title: "Falta espacio: " + t.name, size: "sm", onClose: () => done(),
+        body: h("div", null, list.map((x) => alertBox(t, x))), foot: [h("button", { class: "btn primary", onclick: () => done() }, "Entendido")] }));
+      return;
+    }
     const pick = await stacked((done) => sheet({ title: "Se conectó " + a.drive, size: "sm", onClose: () => done("no"),
       body: h("p", null, "Es un disco de la tarea ", h("b", null, t.name), ". ¿Copio ahora?"),
       foot: [h("button", { class: "btn", onclick: () => done("no") }, "Ahora no"),
@@ -1901,6 +1973,9 @@ function optionsPane(s, tab, redraw) {
         h("p", { class: "muted small" }, "Códigos: yyyy año, MM mes, MMM mes abreviado, dd día, dddd día de la semana, HH hora, mm minutos, ss segundos."),
         fNum(s, "processExitTimeout", "Esperar a que un programa se cierre (segundos)"),
         fCheck(s, "ftpReconnect", "Reconectar y reintentar si se corta un FTP o SFTP"),
+        h("div", { class: "block" }, h("h3", null, "Cambios raros"),
+          fCheck(s, "changeGuard", "Frenar y preguntar si hay que quitar o reemplazar muchos archivos juntos", "También frena si es casi un tercio de lo que hay en el destino (desde 50 archivos)."),
+          s.changeGuard ? fNum(s, "changeGuardFiles", "Desde cuántos archivos") : null),
         h("div", { class: "block" }, h("h3", null, "Espejo"),
           fCheck(s, "safeMirror", "En vez de borrar, apartar lo que el espejo quita", "Queda en “_Espejo seguro” al lado del respaldo, o en la carpeta que elijas."),
           s.safeMirror ? h("label", { class: "field" }, h("span", null, "Carpeta del espejo seguro (opcional)"), pathPick(fText(s, "safeMirrorDir"), { title: "Espejo seguro" })) : null)];

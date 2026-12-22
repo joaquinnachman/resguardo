@@ -15,7 +15,7 @@ type ConnectAsk struct {
 	ID     string    `json:"id"`
 	TaskID string    `json:"taskId"`
 	Task   string    `json:"task"`
-	Kind   string    `json:"kind"` // comparar | preguntar | sincronizar
+	Kind   string    `json:"kind"` // comparar | preguntar | sincronizar | frenada | espacio
 	Drive  string    `json:"drive"`
 	Count  int       `json:"count,omitempty"` // sincronizar: cuántos cambios esperan respuesta
 	At     time.Time `json:"at"`

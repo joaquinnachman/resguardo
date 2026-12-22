@@ -347,6 +347,8 @@ type Settings struct {
 	SafeMirrorDir      string `json:"safeMirrorDir"`
 	WatchSafeMirror    bool   `json:"watchSafeMirror"`
 	SafeMirrorWarnMB   int    `json:"safeMirrorWarnMB"`
+	ChangeGuard        bool   `json:"changeGuard"`      // frenar y preguntar ante cambios raros
+	ChangeGuardFiles   int    `json:"changeGuardFiles"` // desde cuántos archivos quitados o reemplazados
 
 	// Música
 	DAWWatch            bool     `json:"dawWatch"`
@@ -400,6 +402,8 @@ func DefaultSettings() Settings {
 		FTPReconnect:         true,
 		SafeMirror:           true,
 		SafeMirrorWarnMB:     5000,
+		ChangeGuard:          true,
+		ChangeGuardFiles:     guardDefaultFiles,
 		DAWWatch:             true,
 		SaveQuietSeconds:     90,
 		CloseDelaySeconds:    15,
@@ -465,4 +469,6 @@ type TaskState struct {
 	Sync        map[string]SyncStamp `json:"sync,omitempty"`
 	SyncPending []SyncItem           `json:"syncPending,omitempty"`
 	SyncAsked   string               `json:"syncAsked,omitempty"`
+	// Avisos de la última corrida (se frenó por cambios raros, no entró todo).
+	Alerts []TaskAlert `json:"alerts,omitempty"`
 }

@@ -36,6 +36,8 @@ type RunCtx struct {
 	srcRoot    string            // "sólo lo de adentro": la carpeta del origen
 	topReal    map[string]string // si no: carpeta de primer nivel → ruta en el origen
 	engine     *Engine
+	approved   bool        // alguien vio la vista previa y confirmó
+	alerts     []TaskAlert // avisos para dejar en la tarea
 }
 
 func (rc *RunCtx) fail(format string, a ...any) {
@@ -351,6 +353,15 @@ func runClassic(rc *RunCtx) (*BackupRecord, error) {
 	return rec, nil
 }
 
+func sizeOf(entries []Entry) (n int64) {
+	for _, e := range entries {
+		if !e.Dir {
+			n += e.Size
+		}
+	}
+	return n
+}
+
 func copyStamps(m map[string]FileStamp) map[string]FileStamp {
 	o := make(map[string]FileStamp, len(m))
 	for k, v := range m {
@@ -494,6 +505,16 @@ func (rc *RunCtx) mirrorOnly(di int, dest Location, all map[string]Entry, dirs, 
 	if _, err := fsys.Stat(root); err != nil {
 		return nil // todavía no hay copia
 	}
+	if fsys.Kind() == "local" {
+		plan, err := rc.planDest(fsys, root, di, nil, all, tops, nil)
+		if err != nil {
+			return err
+		}
+		plan.Same = len(all)
+		if err := rc.checkGuard(plan, describeLocation(dest)); err != nil {
+			return err
+		}
+	}
 	rc.mirrorClean(fsys, root, all, dirs, tops, di)
 	return nil
 }
@@ -542,12 +563,37 @@ func (rc *RunCtx) toDestination(di int, dest Location, typ, tsName string, selec
 
 	switch task.Compression {
 	case "", "ninguna":
+		where := describeLocation(Location{Kind: dest.Kind, Host: dest.Host, User: dest.User, Path: base})
+		var skip map[string]bool
+		plan := &destPlan{}
+		if !task.Separated && fsys.Kind() == "local" {
+			// Primero se mira todo, sin tocar nada.
+			rc.prog.Set("Comparando con " + where)
+			if plan, err = rc.planDest(fsys, root, di, selected, all, tops, nil); err != nil {
+				return nil, err
+			}
+			if err := rc.checkGuard(plan, where); err != nil {
+				return nil, err
+			}
+			skip = rc.checkSpace(fsys, root, where, plan.Need, task.RestorePoints)
+		} else if err := rc.spaceForAll(fsys, root, where, sizeOf(selected)); err != nil {
+			return nil, err
+		}
 		if err := fsys.MkdirAll(root); err != nil {
 			return nil, err
 		}
 		for _, e := range selected {
 			if rc.ctx.Err() != nil {
 				return nil, rc.ctx.Err()
+			}
+			if plan.same[e.Rel] || skip[e.Rel] {
+				if skip[e.Rel] {
+					failed[e.Rel] = true
+					rc.log.Detail("No entró en el destino: %s", e.Rel)
+				}
+				rc.prog.addBytes(e.Size)
+				rc.prog.FileDone()
+				continue
 			}
 			target := fsys.Join(root, e.Rel)
 			if e.Dir {
@@ -594,7 +640,12 @@ func (rc *RunCtx) toDestination(di int, dest Location, typ, tsName string, selec
 			rc.prog.FileDone()
 		}
 		if task.Mirror && !task.Separated && rc.ctx.Err() == nil {
-			rc.mirrorClean(fsys, root, all, dirs, tops, di)
+			if len(skip) > 0 {
+				// Lo que se quitaría puede ser la única copia de algo que se movió y no entró.
+				rc.log.Warn("Espejo: como no entró todo, esta vez no se quita nada del destino")
+			} else {
+				rc.mirrorClean(fsys, root, all, dirs, tops, di)
+			}
 		}
 		if task.RestorePoints && !task.Separated {
 			rc.pruneRestorePoints(fsys, root)

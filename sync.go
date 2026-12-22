@@ -303,6 +303,32 @@ func runSync(rc *RunCtx, rec *BackupRecord, filter *Filter) (*BackupRecord, erro
 		}
 	}
 
+	// Freno ante cambios raros: no se toca nada y se pregunta.
+	replaced := 0
+	for _, r := range uploads {
+		if eb[r] != nil {
+			replaced++
+		}
+	}
+	if !rc.approved && suspicious(rc.settings, replaced+len(autoDeletes), len(eb)) {
+		al := TaskAlert{Kind: "frenada", Dest: b, Changed: replaced, Removed: len(autoDeletes), Total: len(eb), Text: guardText(replaced, len(autoDeletes), len(eb))}
+		for _, r := range uploads {
+			if eb[r] != nil {
+				al.Items = append(al.Items, PreviewItem{Rel: r, Size: ea[r].Size, Kind: "modificado"})
+			}
+		}
+		for _, r := range autoDeletes {
+			al.Items = append(al.Items, PreviewItem{Rel: r, Size: eb[r].Size, Kind: "quitar"})
+		}
+		rc.alerts = append(rc.alerts, al)
+		return nil, fmt.Errorf("se frenó antes de tocar nada: %s. Revisalo y confirmá en la tarea", al.Text)
+	}
+	need := make([]planItem, 0, len(uploads))
+	for _, r := range uploads {
+		need = append(need, planItem{Rel: r, Size: ea[r].Size, MTime: ea[r].MTime})
+	}
+	skip := rc.checkSpace(LocalFS{}, b, b, need, true)
+
 	// Subir lo del origen.
 	rc.restoreTS = snapName(rec.Started)
 	var total int64
@@ -318,6 +344,11 @@ func runSync(rc *RunCtx, rec *BackupRecord, filter *Filter) (*BackupRecord, erro
 		}
 		if rc.ctx.Err() != nil {
 			keepPrev() // cancelado: lo que faltaba se sube la próxima vez
+			continue
+		}
+		if skip[r] {
+			rc.prog.FileDone()
+			keepPrev() // no entró: se sube cuando haya lugar
 			continue
 		}
 		e := ea[r]
